@@ -21,6 +21,7 @@ from spotify_tools.log_filter import SafeLogFilter
 from spotify_tools.reconciler import reconcile, MAX_SEARCH_ATTEMPTS
 from spotify_tools.report_generator import generate_report
 from spotify_tools.spotify_interface import SpotifyInterface
+from spotify_tools.spotify_client import RateLimitAbort
 from spotify_tools.sync_status import write_status, DEFAULT_STATUS_PATH
 from spotify_tools.paths import REPO_ROOT
 
@@ -305,6 +306,7 @@ def _run_pipeline(client: SpotifyInterface,
     to_add_uris = []
     pending_tracks = {}  # uri -> (key, label, confidence, source_file) - awaiting Spotify confirmation
     history_dirty = False
+    rate_abort = ""  # set when Spotify throttled hard and the search stage stopped early
     search_start = datetime.now()
 
     if n > 0:
@@ -323,6 +325,10 @@ def _run_pipeline(client: SpotifyInterface,
 
             try:
                 matches = client.search_track(t)
+            except RateLimitAbort as e:
+                logging.error(f"Stopping the search stage at {i}/{n}: {e}")
+                rate_abort = str(e)
+                break
             except Exception as e:
                 logging.warning(f"Search failed for {label}: {e}")
                 error_count += 1
@@ -509,7 +515,10 @@ def _run_pipeline(client: SpotifyInterface,
         "history": history,
         "playlist_uris": playlist_uris,
     }
-    status.finish(_status_summary(result))
+    if rate_abort:
+        status.fail(rate_abort)
+    else:
+        status.finish(_status_summary(result))
     if interactive:
         _wait_for_exit()
     return result

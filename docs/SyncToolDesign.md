@@ -115,6 +115,22 @@ Both issues below were fixed; see the "Resolved" section of CLAUDE.md. They are 
 - The `_retry_call` wrapper ALSO handled 429, which was a double retry
 - **Fix**: 429 removed from `status_forcelist`; `_retry_call` handles it with a capped sleep and logging; `SEARCH_DELAY_S` raised from 0.1 to 0.5
 
+### Rate-limit design and the 2026-11-27 incident
+
+**Incident.** A full run (2663 tracks) reached 650, then Spotify returned a steady stream of 429s (about 126 over 23 minutes, roughly 1 search per 1.4 s). The old code kept retrying with a 10 s default wait, which only prolongs a block. The run was killed by hand.
+
+**What Spotify documents.** A rolling 30 second window, with `Retry-After` in seconds on a 429. No numbers are published for development-mode apps. Community reports (not confirmed by Spotify) describe dev-mode apps blocked for many hours, one with `Retry-After: 68167` (about 19 h).
+
+**Design (the rule is: stop early, never retry into a block).**
+- `_retry_call` reads the real `Retry-After` and logs it (the log used to show the 10 s fallback every time). A header over `ABORT_RETRY_AFTER_S` (120 s) means a block: raise `RateLimitAbort` at once.
+- `ABORT_CONSECUTIVE_429` (5) 429s in a row with no success between them also raise `RateLimitAbort`.
+- `main.py` stops the search stage on `RateLimitAbort`, still uploads what was matched and saves history, then writes status `error` with the reason. History is saved every `SAVE_INTERVAL` searches, so a later run resumes instead of restarting.
+- Pace stays at about 1 search per 1.4 s. Going slower costs hours and does not buy certainty, since the limit is a window we cannot see; going faster is what the user ruled out.
+- AudioManagerGUI pauses Run sync for 4 hours after a rate-limited run (`COOLDOWN_S` in `spotify_sync.py`). Spotify gives no figure; 4 h is a judgement.
+- After a pause, resume with a normal run. If the first searches 429 again, the circuit breaker stops it within seconds instead of 23 minutes.
+
+**Not built yet (backlog).** Jitter on the pace; caching NONE results (about 21% of searches are NONE and each costs a second fallback search); a single probe search before a full run.
+
 ### Unicode Artist Name Bug (resolved)
 
 - Spotify can return an artist name with a non-ASCII letter (for example U+0178 `Ÿ`) where the library has the plain ASCII letter

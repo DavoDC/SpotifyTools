@@ -75,8 +75,18 @@ def _detail_row(track: dict) -> dict:
     }
 
 
+ABORT_RETRY_AFTER_S = 120   # a Retry-After this long is a block, not a burst: stop the run
+ABORT_CONSECUTIVE_429 = 5   # this many 429s in a row with no success in between: stop the run
+_consecutive_429 = 0
+
+
+class RateLimitAbort(RuntimeError):
+    """Spotify is throttling hard enough that continuing only extends the block. The caller must stop calling the API."""
+
+
 def _retry_call(sp, method_name: str, *args, **kwargs):
-    """Generic retry wrapper for any Spotify API call."""
+    """Generic retry wrapper for any Spotify API call. Raises RateLimitAbort on a long Retry-After or repeated 429s."""
+    global _consecutive_429
     import requests.exceptions as req_exc
     func = getattr(sp, method_name)
     logging.info(f"[API] -> {method_name}")
@@ -85,12 +95,23 @@ def _retry_call(sp, method_name: str, *args, **kwargs):
         try:
             result = func(*args, **kwargs)
             logging.debug(f"[API] {method_name} succeeded (attempt {attempt + 1})")
+            _consecutive_429 = 0
             return result
         except spotipy.exceptions.SpotifyException as e:
             if e.http_status == 429:
-                retry_after = int(e.headers.get("Retry-After", 10)) if hasattr(e, "headers") and e.headers else 10
+                _consecutive_429 += 1
+                header = e.headers.get("Retry-After") if hasattr(e, "headers") and e.headers else None
+                try:
+                    retry_after = int(header) if header is not None else 10
+                except (TypeError, ValueError):
+                    retry_after = 10
+                if retry_after > ABORT_RETRY_AFTER_S or _consecutive_429 >= ABORT_CONSECUTIVE_429:
+                    logging.error(f"Rate limit abort on {method_name}: Retry-After={header!r}, {_consecutive_429} 429s in a row")
+                    raise RateLimitAbort(
+                        f"Spotify rate limit: Retry-After={header if header is not None else 'not sent'}, "
+                        f"{_consecutive_429} 429s in a row. Stopped to avoid extending the block.") from e
                 wait = min(retry_after + 1, MAX_RETRY_AFTER_S)
-                logging.warning(f"Rate limited on {method_name} (429), sleeping {wait}s (Retry-After={retry_after}s, capped at {MAX_RETRY_AFTER_S}s)")
+                logging.warning(f"Rate limited on {method_name} (429), sleeping {wait}s (Retry-After={header if header is not None else 'not sent, assumed 10'}s, capped at {MAX_RETRY_AFTER_S}s)")
                 time.sleep(wait)
             elif e.http_status in (500, 502, 503, 504):
                 wait = 2 ** attempt
