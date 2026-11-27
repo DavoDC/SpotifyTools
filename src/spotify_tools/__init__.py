@@ -3,7 +3,8 @@
 Consumers must import only: API_VERSION, build_client, and the public names
 in config (CONFIG_PATH, load_config), matcher, open_playlist
 (extract_playlist_id, build_search_url, track_url), history_store (lookup),
-acquire and spotify_simulator.
+acquire, spotify_simulator, and sync_status (write_status, read_status,
+DEFAULT_STATUS_PATH).
 """
 
 API_VERSION = 1
@@ -25,6 +26,9 @@ PUBLIC_API = (
     "build_search_url",
     "track_url",
     "lookup",
+    "write_status",
+    "read_status",
+    "DEFAULT_STATUS_PATH",
 )
 
 

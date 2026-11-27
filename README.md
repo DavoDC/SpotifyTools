@@ -44,6 +44,9 @@ Stable public surface (import only these, never underscore names):
 | `spotify_tools.open_playlist.track_url` | Spotify track link for a track ID ("" for an empty ID) |
 | `spotify_tools.history_store.lookup(history, artist, title)` | Looks a track up in the history dict (full v2 dict or its "tracks" dict); returns `state`, `spotify_id`, `spotify_uri`, all None on a miss |
 | `spotify_tools.config.CONFIG_PATH / load_config` | Config location and loader |
+| `spotify_tools.sync_status.write_status(path, **fields)` | Atomically writes a sync progress JSON file (`state` running/done/error, `stage`, `done`, `total`, timestamps, `summary`, `error`, `log_file`) |
+| `spotify_tools.sync_status.read_status(path)` | Reads that file; returns `{"state": "never"}` when missing and `{"state": "unreadable"}` when corrupt |
+| `spotify_tools.sync_status.DEFAULT_STATUS_PATH` | Default status file location (`data/sync_status.json`) |
 
 Clone it next to your project and put `src/` on `sys.path` (or set `SPOTIFY_TOOLS_ROOT`); it is not published to PyPI.
 

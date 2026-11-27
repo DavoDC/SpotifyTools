@@ -20,6 +20,7 @@ from spotify_tools.lockfile import LockFile
 from spotify_tools.reconciler import reconcile, MAX_SEARCH_ATTEMPTS
 from spotify_tools.report_generator import generate_report
 from spotify_tools.spotify_interface import SpotifyInterface
+from spotify_tools.sync_status import write_status, DEFAULT_STATUS_PATH
 from spotify_tools.paths import REPO_ROOT
 
 HISTORY_PATH = os.path.join(REPO_ROOT, "data", "history.json")
@@ -32,6 +33,7 @@ UNMATCHED = "unmatched"
 
 SAVE_INTERVAL = 25
 FLUSH_INTERVAL = 100
+STATUS_PROGRESS_INTERVAL = 10
 
 SEARCH_DELAY_S = 0.5
 POST_BULK_DELAY_S = 15
@@ -43,6 +45,71 @@ def _wait_for_exit():
         input("\nPress Enter to exit...")
     except EOFError:
         pass
+
+
+def _pause(prompt: bool):
+    """Wait for Enter only when prompting is allowed (--no-prompt turns it off)."""
+    if prompt:
+        _wait_for_exit()
+
+
+def _status_file_from_argv(argv: list) -> str | None:
+    """Return the status path for `--status-file [PATH]`, or None when the flag is absent."""
+    if "--status-file" not in argv:
+        return None
+    i = argv.index("--status-file")
+    if i + 1 < len(argv) and not argv[i + 1].startswith("--"):
+        return argv[i + 1]
+    return DEFAULT_STATUS_PATH
+
+
+def _current_log_file() -> str | None:
+    for handler in logging.getLogger().handlers:
+        if isinstance(handler, logging.FileHandler):
+            return handler.baseFilename
+    return None
+
+
+class _StatusReporter:
+    """Writes the sync status file when a path is given; does nothing otherwise."""
+
+    def __init__(self, path: str | None, started_at: datetime):
+        self.path = path
+        self.started_at = started_at.isoformat(timespec="seconds")
+        self.stage = ""
+        self.done = 0
+        self.total = 0
+
+    def _write(self, **fields):
+        if not self.path:
+            return
+        try:
+            write_status(self.path, started_at=self.started_at,
+                         log_file=_current_log_file(), **fields)
+        except OSError as e:
+            logging.warning(f"Could not write status file {self.path}: {e}")
+
+    def stage_start(self, stage: str, total: int = 0):
+        self.stage, self.done, self.total = stage, 0, total
+        self._write(state="running", stage=stage, done=0, total=total)
+
+    def progress(self, done: int, total: int):
+        self.done, self.total = done, total
+        self._write(state="running", stage=self.stage, done=done, total=total)
+
+    def finish(self, summary: dict):
+        self._write(state="done", stage=self.stage, done=self.done,
+                    total=self.total, summary=summary)
+
+    def fail(self, error: str) -> dict:
+        self._write(state="error", stage=self.stage, done=self.done,
+                    total=self.total, error=error)
+        return {"error": error}
+
+
+def _status_summary(result: dict) -> dict:
+    """The returned counts without the history dict and playlist URI set."""
+    return {k: v for k, v in result.items() if k not in ("history", "playlist_uris")}
 
 
 def track_key(track: dict) -> str:
@@ -83,7 +150,8 @@ def run_pipeline(client: SpotifyInterface,
                  history_path: str = HISTORY_PATH,
                  report_dir: str = REPORT_DIR,
                  search_delay: float = SEARCH_DELAY_S,
-                 interactive: bool = True) -> dict:
+                 interactive: bool = True,
+                 status_path: str | None = None) -> dict:
     """Run the full sync pipeline. Returns summary dict for testing.
 
     Args:
@@ -94,7 +162,26 @@ def run_pipeline(client: SpotifyInterface,
         report_dir: directory for reports
         search_delay: seconds between search calls (0 for tests)
         interactive: if True, shows progress and waits for Enter at end
+        status_path: if given, a sync status JSON file is written at stage
+            starts, every 10 searches, and at the end (see sync_status.py)
     """
+    status = _StatusReporter(status_path, datetime.now())
+    try:
+        return _run_pipeline(client, config, history_store, history_path,
+                             report_dir, search_delay, interactive, status)
+    except Exception as e:
+        status.fail(str(e))
+        raise
+
+
+def _run_pipeline(client: SpotifyInterface,
+                  config: dict,
+                  history_store: HistoryStore,
+                  history_path: str,
+                  report_dir: str,
+                  search_delay: float,
+                  interactive: bool,
+                  status: _StatusReporter) -> dict:
     start = datetime.now()
 
     # Load history + create backup
@@ -102,6 +189,7 @@ def run_pipeline(client: SpotifyInterface,
     history_store.create_backup()
 
     # ── Stage 1: Parse library ───────────────────────────────────────────
+    status.stage_start("parse_library")
     print(f"\n[Stage 1/4] Reading local music library...")
     logging.info("Stage 1: Parsing XML library")
     try:
@@ -109,16 +197,17 @@ def run_pipeline(client: SpotifyInterface,
     except Exception as e:
         logging.error(f"Failed to parse library: {e}")
         print(f"  ERROR: Could not read AudioMirror library: {e}")
-        return {"error": str(e)}
+        return status.fail(str(e))
 
     if not tracks:
         print(f"  ERROR: No tracks found at {config['audiomirror_path']}")
-        return {"error": "no tracks found"}
+        return status.fail("no tracks found")
 
     logging.info(f"  Found {len(tracks)} tracks in library")
     print(f"  Found {len(tracks)} tracks in library")
 
     # ── Stage 2: Connect + Reconcile ─────────────────────────────────────
+    status.stage_start("reconcile")
     print(f"\n[Stage 2/4] Reading playlist & computing sync plan...")
     logging.info("Stage 2: Connecting to Spotify")
 
@@ -129,7 +218,7 @@ def run_pipeline(client: SpotifyInterface,
     except Exception as e:
         logging.error(f"Auth failed: {e}")
         print(f"  ERROR: Could not authenticate: {e}")
-        return {"error": str(e)}
+        return status.fail(str(e))
 
     playlist_id = config["spotify_playlist_id"]
 
@@ -139,7 +228,7 @@ def run_pipeline(client: SpotifyInterface,
     except Exception as e:
         logging.error(f"Failed to read playlist: {e}")
         print(f"  ERROR: Could not read playlist: {e}")
-        return {"error": str(e)}
+        return status.fail(str(e))
 
     # Deduplicate
     dupes = client.find_duplicates(playlist_id)
@@ -168,14 +257,16 @@ def run_pipeline(client: SpotifyInterface,
         elapsed = int((datetime.now() - start).total_seconds())
         print(f"\n  Playlist is fully in sync. Nothing to do. ({elapsed}s)")
         logging.info(f"Up to date. Time={elapsed}s")
-        if interactive:
-            _wait_for_exit()
-        return {
+        result = {
             "library_total": len(tracks),
             "synced": plan.skipped_synced,
             "searched": 0, "added": 0, "unmatched": 0,
             "recovered": 0, "removed": 0, "errors": 0,
         }
+        status.finish(_status_summary(result))
+        if interactive:
+            _wait_for_exit()
+        return result
 
     # ── Recovery: re-add history-matched tracks missing from playlist ────
     recovered_list = []
@@ -214,6 +305,7 @@ def run_pipeline(client: SpotifyInterface,
     search_start = datetime.now()
 
     if n > 0:
+        status.stage_start("search", total=n)
         print(f"\n[Stage 3/4] Searching Spotify for {n} tracks...")
         logging.info(f"Stage 3: Searching {n} tracks")
 
@@ -231,6 +323,8 @@ def run_pipeline(client: SpotifyInterface,
             except Exception as e:
                 logging.warning(f"Search failed for {label}: {e}")
                 error_count += 1
+                if i % STATUS_PROGRESS_INTERVAL == 0:
+                    status.progress(i, n)
                 if search_delay > 0:
                     time.sleep(search_delay)
                 continue
@@ -294,6 +388,8 @@ def run_pipeline(client: SpotifyInterface,
                 unmatched_count += 1
 
             history_dirty = True
+            if i % STATUS_PROGRESS_INTERVAL == 0:
+                status.progress(i, n)
 
             if search_delay > 0:
                 time.sleep(search_delay)
@@ -336,6 +432,7 @@ def run_pipeline(client: SpotifyInterface,
             print()
 
     # ── Stage 4: Final upload & report ───────────────────────────────────
+    status.stage_start("finalize")
     print(f"\n[Stage 4/4] Finalizing...")
     logging.info(f"Stage 4: Final upload {len(to_add_uris)} tracks")
 
@@ -396,10 +493,7 @@ def run_pipeline(client: SpotifyInterface,
     print(f"\n  Report: {report_path}")
     logging.info(f"Done. Synced={plan.skipped_synced} Recovered={len(recovered_list)} Added={added_count} Unmatched={unmatched_count} Removed={len(removed_uris)} Errors={error_count} Time={elapsed}s")
 
-    if interactive:
-        _wait_for_exit()
-
-    return {
+    result = {
         "library_total": len(tracks),
         "synced": plan.skipped_synced,
         "searched": n,
@@ -412,6 +506,10 @@ def run_pipeline(client: SpotifyInterface,
         "history": history,
         "playlist_uris": playlist_uris,
     }
+    status.finish(_status_summary(result))
+    if interactive:
+        _wait_for_exit()
+    return result
 
 
 def reset_exhausted_tracks(history: dict) -> int:
@@ -442,16 +540,18 @@ def main():
     # Parse CLI flags
     simulate = "--simulate" in sys.argv
     reset_exhausted = "--reset-exhausted" in sys.argv
+    prompt = "--no-prompt" not in sys.argv
+    status_file = _status_file_from_argv(sys.argv)
 
     config = load_config(CONFIG_PATH)
     if not config:
         print(f"\nERROR: Config not found at {CONFIG_PATH}")
-        _wait_for_exit()
+        _pause(prompt)
         return
     missing = validate_config(config)
     if missing:
         print(f"\nERROR: Config missing keys: {missing}")
-        _wait_for_exit()
+        _pause(prompt)
         return
 
     print(f"\n{'='*60}")
@@ -473,7 +573,7 @@ def main():
             logging.error(f"Spotify auth failed: {e}")
             print(f"  ERROR: Could not connect to Spotify: {e}")
             print(f"  Tip: Run 'python -m spotify_tools.diagnose' for detailed auth diagnostics.")
-            _wait_for_exit()
+            _pause(prompt)
             return
 
     history_store = HistoryStore(HISTORY_PATH)
@@ -496,13 +596,14 @@ def main():
                 history_path=HISTORY_PATH,
                 report_dir=REPORT_DIR,
                 search_delay=SEARCH_DELAY_S if not simulate else 0,
-                interactive=True,
+                interactive=prompt,
+                status_path=status_file,
             )
     except RuntimeError as e:
         if "Another instance" in str(e):
             print(f"\nERROR: {e}")
             logging.error(str(e))
-            _wait_for_exit()
+            _pause(prompt)
         else:
             raise
 
