@@ -80,6 +80,13 @@ def build_search_url(artist: str, title: str) -> str:
     return "https://open.spotify.com/search/" + quote(f"{artist} {title}", safe="")
 
 
+def track_url(spotify_id: str | None) -> str:
+    """Spotify track link for a track ID. Empty or None ID returns ""."""
+    if not spotify_id:
+        return ""
+    return f"https://open.spotify.com/track/{spotify_id}"
+
+
 def format_track_lines(tracks: list[tuple[str, str]]) -> list[str]:
     """Return "artist - title" lines sorted by primary artist, then title."""
     ordered = sorted(tracks, key=lambda t: (t[0].split(' & ')[0].strip().lower(), t[1].lower()))

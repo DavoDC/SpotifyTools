@@ -25,6 +25,8 @@ import os
 import shutil
 from datetime import datetime
 
+from spotify_tools import matcher
+
 CURRENT_VERSION = 2
 
 
@@ -160,3 +162,59 @@ class HistoryStore:
         migrated = {"version": CURRENT_VERSION, "tracks": tracks}
         logging.info(f"Migration complete: {len(tracks)} tracks migrated")
         return migrated
+
+
+# Lazily built content_key index for lookup(). One slot: the tracks dict it was built from (held by
+# reference, so identity can be trusted) and its length. Keys only change by insertion or deletion,
+# so a length change triggers a rebuild; entry fields (spotify_id) are read live from the dict.
+_index_slot = {"tracks": None, "size": -1, "index": {}}
+
+
+def _tracks_of(history) -> dict:
+    """Accept the full v2 dict or its "tracks" dict."""
+    if not isinstance(history, dict):
+        return {}
+    inner = history.get("tracks")
+    return inner if isinstance(inner, dict) else history
+
+
+def _content_index(tracks: dict) -> dict:
+    """content_key -> list of history keys sharing it. Rebuilt only when the dict object or its size changes."""
+    slot = _index_slot
+    if slot["tracks"] is not tracks or slot["size"] != len(tracks):
+        index: dict = {}
+        for key in tracks:
+            artist, sep, title = key.partition("|")
+            if sep:
+                index.setdefault(matcher.content_key(artist, title), []).append(key)
+        slot.update(tracks=tracks, size=len(tracks), index=index)
+    return slot["index"]
+
+
+def lookup(history, artist: str, title: str) -> dict:
+    """Find a track's history state and Spotify ids.
+
+    Tries "primary_artist|title", then "artist|title", then a content_key match on the stored keys.
+    Among content_key matches, an entry with a spotify_id wins. A miss returns all None.
+    Returns {"state", "spotify_id", "spotify_uri"}.
+    """
+    tracks = _tracks_of(history)
+    entry = None
+    for key in (f"{matcher.primary_artist(artist)}|{title}", f"{artist}|{title}"):
+        if isinstance(tracks.get(key), dict):
+            entry = tracks[key]
+            break
+    if entry is None:
+        candidates = [k for k in _content_index(tracks).get(matcher.content_key(artist, title), [])
+                      if isinstance(tracks.get(k), dict)]
+        matched = [k for k in candidates if tracks[k].get("spotify_id")]
+        pick = (matched or candidates)[:1]
+        if pick:
+            entry = tracks[pick[0]]
+    if entry is None:
+        return {"state": None, "spotify_id": None, "spotify_uri": None}
+    return {
+        "state": entry.get("state"),
+        "spotify_id": entry.get("spotify_id"),
+        "spotify_uri": entry.get("spotify_uri"),
+    }

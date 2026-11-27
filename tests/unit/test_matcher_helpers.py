@@ -103,8 +103,8 @@ def test_public_api_lists_new_helpers_and_existing_names():
 
 
 def test_public_api_names_resolve():
-    from spotify_tools import config, open_playlist
-    modules = (spotify_tools, matcher, config, open_playlist)
+    from spotify_tools import config, history_store, open_playlist
+    modules = (spotify_tools, matcher, config, open_playlist, history_store)
     for name in PUBLIC_API:
         assert any(hasattr(mod, name) for mod in modules), name
 
