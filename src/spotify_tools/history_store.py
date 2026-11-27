@@ -200,7 +200,7 @@ def lookup(history, artist: str, title: str) -> dict:
     """
     tracks = _tracks_of(history)
     entry = None
-    for key in (f"{matcher.primary_artist(artist)}|{title}", f"{artist}|{title}"):
+    for key in (f"{artist}|{title}", f"{matcher.primary_artist(artist)}|{title}"):
         if isinstance(tracks.get(key), dict):
             entry = tracks[key]
             break
