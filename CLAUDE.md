@@ -48,6 +48,7 @@ src/spotify_tools/
   report_generator.py    - Markdown reports
   lockfile.py            - Concurrent run protection
   sync_status.py         - Atomic JSON progress file for a sync run (write_status / read_status)
+  log_filter.py          - SafeLogFilter on every run-log handler: hides bearer tokens, cuts lines over 600 chars
 config/
   config.json           - Credentials + settings (gitignored)
   config.example.json

@@ -39,6 +39,9 @@ def _setup_logging():
     ch.setLevel(logging.INFO)
     ch.setFormatter(logging.Formatter("%(message)s"))
 
+    from spotify_tools.log_filter import SafeLogFilter
+    for handler in (fh, ch):
+        handler.addFilter(SafeLogFilter())  # same rule as the sync log: no tokens, no huge dumps
     logger.addHandler(fh)
     logger.addHandler(ch)
     return logging.getLogger(__name__)

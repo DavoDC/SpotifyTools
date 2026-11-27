@@ -17,6 +17,7 @@ from spotify_tools.config import load_config, validate_config, CONFIG_PATH
 from spotify_tools.xml_parser import parse_library
 from spotify_tools.history_store import HistoryStore
 from spotify_tools.lockfile import LockFile
+from spotify_tools.log_filter import SafeLogFilter
 from spotify_tools.reconciler import reconcile, MAX_SEARCH_ATTEMPTS
 from spotify_tools.report_generator import generate_report
 from spotify_tools.spotify_interface import SpotifyInterface
@@ -130,6 +131,8 @@ def setup_logging(log_dir: str = LOG_DIR):
     stream_handler.setLevel(logging.INFO)
     stream_handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
 
+    for handler in (file_handler, stream_handler):
+        handler.addFilter(SafeLogFilter())  # no bearer token on disk, no multi-KB API dumps
     logging.basicConfig(level=logging.DEBUG, handlers=[file_handler, stream_handler])
     return log_file
 
