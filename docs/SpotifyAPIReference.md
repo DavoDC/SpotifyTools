@@ -143,6 +143,6 @@ Replaces the ENTIRE playlist contents with a new set of URIs.
 
 6. **OAuth scopes required**: `playlist-modify-public playlist-modify-private playlist-read-private playlist-read-collaborative`
 
-7. **Rate limiting**: 429 → respect `Retry-After` header. The limit is a rolling 30 second window; a long `Retry-After` (minutes to hours) is a block, so stop instead of retrying (see `SyncToolDesign.md`, "Rate-limit design"). Inter-search delay is `main.SEARCH_DELAY_S` (2.0 s). Run logs show every block came after about 700 searches whatever the pace, so a rolling search budget (150 an hour, 600 a day) sits below it. After bulk upload, wait 15s before next API calls.
+7. **Rate limiting**: 429 → respect `Retry-After` header. The limit is a rolling 30 second window; a long `Retry-After` (minutes to hours) is a block, so stop instead of retrying (see `SyncToolDesign.md`, "Rate-limit design"). Inter-search delay is `main.SEARCH_DELAY_S` (2.0 s). Run logs show every block came after about 700 searches whatever the pace, so a rolling search budget (150 an hour, 400 a day) sits below it. After bulk upload, wait 15s before next API calls.
 
 8. **spotipy internal methods used**: `sp._post()`, `sp._delete()`, `sp._get_id()`; spotipy's built-in playlist methods use deprecated endpoints.

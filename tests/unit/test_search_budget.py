@@ -95,6 +95,11 @@ def test_default_ledger_path_is_under_repo_data():
     assert SEARCH_LEDGER_PATH == os.path.join(REPO_ROOT, "data", "search_ledger.json")
 
 
+def test_default_daily_cap_sits_under_the_observed_700_wall():
+    assert DAILY_CAP < 700
+    assert DAILY_CAP == 400
+
+
 def test_hourly_cap_allows_150_then_refuses_the_151st(tmp_path, clock):
     b = SearchBudget(str(tmp_path / "s.json"), now=clock)
     for _ in range(HOURLY_CAP):
@@ -113,13 +118,16 @@ def test_hourly_cap_allows_again_after_the_clock_moves_3601_seconds(tmp_path, cl
     assert b.blocked_until() is None
 
 
-def test_daily_cap_refuses_once_600_searches_are_used_in_a_day(tmp_path, clock):
+def test_daily_cap_refuses_once_the_daily_cap_is_used_in_a_day(tmp_path, clock):
     b = SearchBudget(str(tmp_path / "s.json"), now=clock)
     start = clock.t
-    # Batches of 150, each an hour apart: no hourly violation, but the day total climbs.
-    for _ in range(DAILY_CAP // HOURLY_CAP):
-        for _ in range(HOURLY_CAP):
+    # Batches of up to 150, each an hour apart: no hourly violation, but the day total climbs.
+    used = 0
+    while used < DAILY_CAP:
+        batch = min(HOURLY_CAP, DAILY_CAP - used)
+        for _ in range(batch):
             b.record()
+        used += batch
         clock.t += 3601
     assert not b.allowed()
     assert b.blocked_until() == pytest.approx(start + 86400)

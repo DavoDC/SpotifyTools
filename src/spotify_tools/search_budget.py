@@ -9,7 +9,7 @@ Retry-After or repeated 429s) halves both caps, with floors of 20 per hour and
 80 per day. Each full clean day after the last block lifts them 25 percent,
 rounded up, until they reach the ceilings again.
 
-Ceilings: 150 per rolling hour and 600 per rolling 24 hours by default.
+Ceilings: 150 per rolling hour and 400 per rolling 24 hours by default.
 SPOTIFY_HOURLY_CAP and SPOTIFY_DAILY_CAP set the ceiling. The hard maxima are
 300 per hour and 1200 per day. A value above a maximum is clamped to it; 0, a
 negative value or a non-number is rejected and the default ceiling applies.
@@ -31,7 +31,7 @@ import time
 from spotify_tools.paths import REPO_ROOT
 
 HOURLY_CAP = 150   # default hourly ceiling
-DAILY_CAP = 600    # default daily ceiling
+DAILY_CAP = 400    # default daily ceiling (under the observed ~700 wall)
 HOURLY_MAX = 300   # hard maximum for SPOTIFY_HOURLY_CAP
 DAILY_MAX = 1200   # hard maximum for SPOTIFY_DAILY_CAP
 HOURLY_FLOOR = 20  # a block never halves the hourly cap below this
