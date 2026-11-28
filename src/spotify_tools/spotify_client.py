@@ -87,6 +87,7 @@ BLOCK_LEDGER_PATH = os.path.join(REPO_ROOT, "data", "block_ledger.jsonl")
 _consecutive_429 = 0
 _any_success = False        # True once any _retry_call succeeded in this process
 _search_success = False     # BL-36: True once a search call succeeded; searches use the warm limit only after this
+_unblock_streak = 0         # RATE-7: consecutive search successes since the last 429; two in a row write unblock after a block
 _search_budget: SearchBudget | None = None  # lazy default; tests replace it
 
 
@@ -143,7 +144,7 @@ def _retry_call(sp, method_name: str, *args, **kwargs):
     Searches also pass the rolling search budget: each attempt is checked before it is sent
     (SearchBudgetExhausted, no API call, when the budget is used up) and recorded after it is sent.
     """
-    global _consecutive_429, _any_success, _search_success
+    global _consecutive_429, _any_success, _search_success, _unblock_streak
     import requests.exceptions as req_exc
     func = getattr(sp, method_name)
     is_search = method_name == "search"
@@ -160,12 +161,14 @@ def _retry_call(sp, method_name: str, *args, **kwargs):
             _any_success = True
             if is_search:
                 _search_success = True
-                if _last_block_event() == "block":
+                _unblock_streak += 1
+                if _last_block_event() == "block" and _unblock_streak >= 2:
                     _ledger_append("unblock")
             return result
         except spotipy.exceptions.SpotifyException as e:
             if e.http_status == 429:
                 _consecutive_429 += 1
+                _unblock_streak = 0
                 header = e.headers.get("Retry-After") if hasattr(e, "headers") and e.headers else None
                 try:
                     retry_after = int(header) if header is not None else 10

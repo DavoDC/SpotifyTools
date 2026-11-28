@@ -241,7 +241,8 @@ def test_a_block_after_an_unblock_halves_again(clean_sc):
     budget = sc._budget()
     with pytest.raises(sc.RateLimitAbort):
         sc._retry_call(_FakeSp([_limited()]), "search", q="x")
-    sc._retry_call(_FakeSp(), "search", q="ok")  # unblock
+    sc._retry_call(_FakeSp(), "search", q="ok")  # first success after the block
+    sc._retry_call(_FakeSp(), "search", q="ok2")  # second consecutive success: unblock
     with pytest.raises(sc.RateLimitAbort):
         sc._retry_call(_FakeSp([_limited()]), "search", q="z")
     assert budget.caps() == (37, 100)

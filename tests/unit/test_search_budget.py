@@ -75,6 +75,7 @@ def _no_env_caps(monkeypatch):
     monkeypatch.setattr(sc, "_consecutive_429", 0)
     monkeypatch.setattr(sc, "_any_success", False)
     monkeypatch.setattr(sc, "_search_success", False)
+    monkeypatch.setattr(sc, "_unblock_streak", 0, raising=False)
 
 
 @pytest.fixture
@@ -302,7 +303,9 @@ def test_block_then_unblock_lines_are_written(tmp_path):
     assert "68167" in rows[0]["reason"]
     datetime.fromisoformat(rows[0]["at"])
 
-    sc._retry_call(_FakeSp(), "search", q="y")  # a search succeeds after the block
+    sc._retry_call(_FakeSp(), "search", q="y")  # one success after the block is not enough
+    assert [r["event"] for r in _lines(ledger)] == ["block"]
+    sc._retry_call(_FakeSp(), "search", q="z")  # the second consecutive success
     rows = _lines(ledger)
     assert [r["event"] for r in rows] == ["block", "unblock"]
     datetime.fromisoformat(rows[1]["at"])
@@ -314,6 +317,30 @@ def test_unblock_is_written_once_not_on_every_success(tmp_path):
         sc._retry_call(_FakeSp([_limited("68167")]), "search", q="x")
     sc._retry_call(_FakeSp(), "search", q="y")
     sc._retry_call(_FakeSp(), "search", q="z")
+    sc._retry_call(_FakeSp(), "search", q="w")
+    assert [r["event"] for r in _lines(ledger)] == ["block", "unblock"]
+
+
+def test_one_success_then_a_429_writes_no_unblock_and_halves_once(tmp_path):
+    ledger = sc.BLOCK_LEDGER_PATH
+    budget = sc._budget()
+    with pytest.raises(RateLimitAbort):
+        sc._retry_call(_FakeSp([_limited("68167")]), "search", q="x")
+    sc._retry_call(_FakeSp(), "search", q="y")  # one success after the block
+    with pytest.raises(RateLimitAbort):
+        sc._retry_call(_FakeSp([_limited("68167")]), "search", q="z")  # a block again, straight after
+    assert [r["event"] for r in _lines(ledger)] == ["block", "block"]
+    assert budget.caps() == (75, 200)  # halved once by the first block, not again by the second
+
+
+def test_a_429_resets_the_consecutive_success_count(tmp_path):
+    ledger = sc.BLOCK_LEDGER_PATH
+    with pytest.raises(RateLimitAbort):
+        sc._retry_call(_FakeSp([_limited("68167")]), "search", q="x")
+    sc._retry_call(_FakeSp(), "search", q="a")  # success 1 of 2
+    sc._retry_call(_FakeSp([_limited("2"), {"tracks": {"items": []}}]), "search", q="b")  # 429, then success: the run restarts
+    assert [r["event"] for r in _lines(ledger)] == ["block"]
+    sc._retry_call(_FakeSp(), "search", q="c")  # success 2 of 2 since the 429
     assert [r["event"] for r in _lines(ledger)] == ["block", "unblock"]
 
 
