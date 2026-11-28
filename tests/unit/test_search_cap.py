@@ -37,6 +37,7 @@ def _fast_and_cold(monkeypatch):
     monkeypatch.setattr(sc.time, "sleep", lambda s: None)
     sc._consecutive_429 = 0
     sc._any_success = False  # cold run: no good reply seen yet in this process
+    sc._search_success = False  # BL-36: no search has succeeded yet in this process
     monkeypatch.delenv("SPOTIFY_MAX_SEARCHES", raising=False)
 
 

@@ -4,9 +4,11 @@ Implements SpotifyInterface using spotipy. No other module may call spotipy dire
 Handles retries, rate limits, pagination, response format variations, batch splitting.
 """
 
+import json
 import logging
 import os
 import time
+from datetime import datetime
 
 import spotipy
 from spotipy.oauth2 import SpotifyOAuth
@@ -14,6 +16,7 @@ from spotipy.oauth2 import SpotifyOAuth
 from spotify_tools.spotify_interface import SpotifyInterface, AddResult, RemoveResult
 from spotify_tools.matcher import clean_title, clean_artist, score_match
 from spotify_tools.paths import REPO_ROOT
+from spotify_tools.search_budget import SearchBudget, SearchBudgetExhausted, SEARCH_LEDGER_PATH
 
 SCOPES = (
     "playlist-modify-public playlist-modify-private playlist-read-private "
@@ -77,28 +80,86 @@ def _detail_row(track: dict) -> dict:
 
 ABORT_RETRY_AFTER_S = 120   # a Retry-After this long is a block, not a burst: stop the run
 ABORT_CONSECUTIVE_429 = 5   # this many 429s in a row with no success in between: stop the run
-ABORT_CONSECUTIVE_429_COLD = 2  # same, but only until one call has succeeded in this process (cold start)
+ABORT_CONSECUTIVE_429_COLD = 2  # same, but only until one call of this kind has succeeded in this process (cold start)
+BLOCK_LEDGER_PATH = os.path.join(REPO_ROOT, "data", "block_ledger.jsonl")
 _consecutive_429 = 0
 _any_success = False        # True once any _retry_call succeeded in this process
+_search_success = False     # BL-36: True once a search call succeeded; searches use the warm limit only after this
+_search_budget: SearchBudget | None = None  # lazy default; tests replace it
 
 
 class RateLimitAbort(RuntimeError):
     """Spotify is throttling hard enough that continuing only extends the block. The caller must stop calling the API."""
 
 
+def _budget() -> SearchBudget:
+    global _search_budget
+    if _search_budget is None:
+        _search_budget = SearchBudget(SEARCH_LEDGER_PATH)
+    return _search_budget
+
+
+def _ledger_append(event: str, reason: str | None = None, path: str | None = None) -> None:
+    """Append one event line to the block ledger. Never raises."""
+    target = path or BLOCK_LEDGER_PATH
+    row = {"event": event, "at": datetime.now().isoformat(timespec="seconds")}
+    if reason is not None:
+        row["reason"] = reason
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
+        with open(target, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+    except (OSError, TypeError, ValueError) as e:
+        logging.warning(f"Could not write block ledger {target}: {e}")
+
+
+def _last_block_event(path: str | None = None) -> str | None:
+    """The event of the last ledger line, or None when the ledger is missing, empty or unreadable."""
+    target = path or BLOCK_LEDGER_PATH
+    try:
+        with open(target, "r", encoding="utf-8") as fh:
+            lines = [line for line in fh if line.strip()]
+        if not lines:
+            return None
+        return json.loads(lines[-1]).get("event")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _attempt(func, is_search: bool, budget: SearchBudget, *args, **kwargs):
+    """One real request. Every search attempt is counted, success or failure, because each one reaches Spotify."""
+    try:
+        return func(*args, **kwargs)
+    finally:
+        if is_search:
+            budget.record()
+
+
 def _retry_call(sp, method_name: str, *args, **kwargs):
-    """Generic retry wrapper for any Spotify API call. Raises RateLimitAbort on a long Retry-After or repeated 429s."""
-    global _consecutive_429, _any_success
+    """Generic retry wrapper for any Spotify API call. Raises RateLimitAbort on a long Retry-After or repeated 429s.
+
+    Searches also pass the rolling search budget: each attempt is checked before it is sent
+    (SearchBudgetExhausted, no API call, when the budget is used up) and recorded after it is sent.
+    """
+    global _consecutive_429, _any_success, _search_success
     import requests.exceptions as req_exc
     func = getattr(sp, method_name)
+    is_search = method_name == "search"
+    budget = _budget() if is_search else None
     logging.info(f"[API] -> {method_name}")
     logging.debug(f"[API] {method_name} args={args[:1] if args else ''} kwargs_keys={list(kwargs.keys())}")
     for attempt in range(MAX_RETRY):
+        if is_search and not budget.allowed():
+            raise SearchBudgetExhausted("Search budget used up (hourly or daily cap); no search was sent.")
         try:
-            result = func(*args, **kwargs)
+            result = _attempt(func, is_search, budget, *args, **kwargs)
             logging.debug(f"[API] {method_name} succeeded (attempt {attempt + 1})")
             _consecutive_429 = 0
             _any_success = True
+            if is_search:
+                _search_success = True
+                if _last_block_event() == "block":
+                    _ledger_append("unblock")
             return result
         except spotipy.exceptions.SpotifyException as e:
             if e.http_status == 429:
@@ -108,12 +169,14 @@ def _retry_call(sp, method_name: str, *args, **kwargs):
                     retry_after = int(header) if header is not None else 10
                 except (TypeError, ValueError):
                     retry_after = 10
-                limit = ABORT_CONSECUTIVE_429 if _any_success else ABORT_CONSECUTIVE_429_COLD
+                warm = _search_success if is_search else _any_success
+                limit = ABORT_CONSECUTIVE_429 if warm else ABORT_CONSECUTIVE_429_COLD
                 if retry_after > ABORT_RETRY_AFTER_S or _consecutive_429 >= limit:
                     logging.error(f"Rate limit abort on {method_name}: Retry-After={header!r}, {_consecutive_429} 429s in a row")
-                    raise RateLimitAbort(
-                        f"Spotify rate limit: Retry-After={header if header is not None else 'not sent'}, "
-                        f"{_consecutive_429} 429s in a row. Stopped to avoid extending the block.") from e
+                    reason = (f"Spotify rate limit: Retry-After={header if header is not None else 'not sent'}, "
+                              f"{_consecutive_429} 429s in a row. Stopped to avoid extending the block.")
+                    _ledger_append("block", reason=reason)
+                    raise RateLimitAbort(reason) from e
                 wait = min(retry_after + 1, MAX_RETRY_AFTER_S)
                 logging.warning(f"Rate limited on {method_name} (429), sleeping {wait}s (Retry-After={header if header is not None else 'not sent, assumed 10'}s, capped at {MAX_RETRY_AFTER_S}s)")
                 time.sleep(wait)

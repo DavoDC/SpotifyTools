@@ -22,6 +22,7 @@ from spotify_tools.reconciler import reconcile, MAX_SEARCH_ATTEMPTS
 from spotify_tools.report_generator import generate_report
 from spotify_tools.spotify_interface import SpotifyInterface
 from spotify_tools.spotify_client import RateLimitAbort
+from spotify_tools.search_budget import SearchBudgetExhausted
 from spotify_tools.sync_status import write_status, DEFAULT_STATUS_PATH
 from spotify_tools.paths import REPO_ROOT
 
@@ -40,6 +41,7 @@ STATUS_PROGRESS_INTERVAL = 10
 SEARCH_DELAY_S = 2.0
 MAX_SEARCHES_PER_RUN = 300  # env SPOTIFY_MAX_SEARCHES overrides; 0 = unlimited
 POST_BULK_DELAY_S = 15
+BUDGET_NOTE = "Search budget used up, resuming later"  # run summary note when the rolling search budget stops the stage
 
 
 def _wait_for_exit():
@@ -320,6 +322,7 @@ def _run_pipeline(client: SpotifyInterface,
     pending_tracks = {}  # uri -> (key, label, confidence, source_file) - awaiting Spotify confirmation
     history_dirty = False
     rate_abort = ""  # set when Spotify throttled hard and the search stage stopped early
+    budget_note = ""  # set when the rolling search budget ran out; the run still ends done
     search_start = datetime.now()
     max_searches = _max_searches_per_run()
     searches_done = 0
@@ -348,6 +351,12 @@ def _run_pipeline(client: SpotifyInterface,
                 logging.error(f"Stopping the search stage at {i}/{n}: {e}")
                 rate_abort = str(e)
                 break
+            except SearchBudgetExhausted:
+                logging.warning(f"{BUDGET_NOTE} (stopped at {i}/{n})")
+                if interactive:
+                    print(f"\n  {BUDGET_NOTE}")
+                budget_note = BUDGET_NOTE
+                break  # like the search cap: not an error, history is saved and the run finishes as done
             except Exception as e:
                 logging.warning(f"Search failed for {label}: {e}")
                 error_count += 1
@@ -534,6 +543,8 @@ def _run_pipeline(client: SpotifyInterface,
         "history": history,
         "playlist_uris": playlist_uris,
     }
+    if budget_note:
+        result["note"] = budget_note
     if rate_abort:
         status.fail(rate_abort)
     else:

@@ -21,6 +21,7 @@ def _fast(monkeypatch):
     monkeypatch.setattr(sc.time, "sleep", lambda s: None)
     sc._consecutive_429 = 0
     sc._any_success = True  # warm run: these cases test the 5-429 limit, not the cold 2-429 limit
+    sc._search_success = True  # BL-36: a search limit is warm only after a search succeeded
 
 
 def test_long_retry_after_aborts_at_once():

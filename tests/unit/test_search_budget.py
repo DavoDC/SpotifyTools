@@ -1,0 +1,385 @@
+"""Rolling search budget, the budget gate in _retry_call, the per-kind cold abort (BL-36),
+the block ledger (BL-38), and the search stage ending as done when the budget runs out.
+
+Fakes only: a fake clock, a fake spotipy object, tmp_path ledgers. No network, no real data/ folder.
+"""
+import json
+import logging
+import os
+from datetime import datetime
+
+import pytest
+import spotipy
+
+from spotify_tools import search_budget
+from spotify_tools import spotify_client as sc
+from spotify_tools.history_store import HistoryStore
+from spotify_tools.main import run_pipeline
+from spotify_tools.paths import REPO_ROOT
+from spotify_tools.search_budget import (
+    DAILY_CAP, HOURLY_CAP, SEARCH_LEDGER_PATH, SearchBudget, SearchBudgetExhausted,
+)
+from spotify_tools.spotify_client import RateLimitAbort
+from spotify_tools.spotify_simulator import SimulatedSpotifyClient
+from spotify_tools.sync_status import read_status
+
+FIXTURES_DIR = os.path.join(REPO_ROOT, "tests", "fixtures")
+GOLDEN_LIBRARY = os.path.join(FIXTURES_DIR, "golden_library")
+GOLDEN_RESPONSES = os.path.join(FIXTURES_DIR, "golden_spotify_responses.json")
+
+
+class _Clock:
+    def __init__(self, t=1_000_000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+class _FakeSp:
+    """Stands in for spotipy.Spotify. search() plays a script: exceptions raise, anything else returns."""
+
+    def __init__(self, search_script=()):
+        self.script = list(search_script)
+        self.search_calls = 0
+        self.playlist_calls = 0
+
+    def search(self, *a, **k):
+        self.search_calls += 1
+        step = self.script.pop(0) if self.script else {"tracks": {"items": []}}
+        if isinstance(step, Exception):
+            raise step
+        return step
+
+    def playlist(self, *a, **k):
+        self.playlist_calls += 1
+        return {"items": {"items": []}}
+
+
+def _limited(retry_after=None):
+    headers = {"Retry-After": retry_after} if retry_after is not None else {}
+    return spotipy.exceptions.SpotifyException(429, -1, "limited", headers=headers)
+
+
+def _lines(path):
+    with open(path, "r", encoding="utf-8") as fh:
+        return [json.loads(line) for line in fh if line.strip()]
+
+
+@pytest.fixture(autouse=True)
+def _no_env_caps(monkeypatch):
+    monkeypatch.delenv("SPOTIFY_HOURLY_CAP", raising=False)
+    monkeypatch.delenv("SPOTIFY_DAILY_CAP", raising=False)
+    monkeypatch.delenv("SPOTIFY_MAX_SEARCHES", raising=False)
+    monkeypatch.setattr(sc.time, "sleep", lambda s: None)
+    monkeypatch.setattr(sc, "_consecutive_429", 0)
+    monkeypatch.setattr(sc, "_any_success", False)
+    monkeypatch.setattr(sc, "_search_success", False)
+
+
+@pytest.fixture
+def clock():
+    return _Clock()
+
+
+@pytest.fixture
+def budget(tmp_path, clock, monkeypatch):
+    b = SearchBudget(str(tmp_path / "search_ledger.json"), now=clock)
+    monkeypatch.setattr(sc, "_search_budget", b)
+    return b
+
+
+# ── SearchBudget: rolling windows ───────────────────────────────────────────
+
+def test_default_ledger_path_is_under_repo_data():
+    assert SEARCH_LEDGER_PATH == os.path.join(REPO_ROOT, "data", "search_ledger.json")
+
+
+def test_hourly_cap_allows_150_then_refuses_the_151st(tmp_path, clock):
+    b = SearchBudget(str(tmp_path / "s.json"), now=clock)
+    for _ in range(HOURLY_CAP):
+        assert b.allowed()
+        b.record()
+    assert not b.allowed()
+    assert b.blocked_until() == pytest.approx(clock.t + 3600)
+
+
+def test_hourly_cap_allows_again_after_the_clock_moves_3601_seconds(tmp_path, clock):
+    b = SearchBudget(str(tmp_path / "s.json"), now=clock)
+    for _ in range(HOURLY_CAP):
+        b.record()
+    clock.t += 3601
+    assert b.allowed()
+    assert b.blocked_until() is None
+
+
+def test_daily_cap_refuses_once_600_searches_are_used_in_a_day(tmp_path, clock):
+    b = SearchBudget(str(tmp_path / "s.json"), now=clock)
+    start = clock.t
+    # Batches of 150, each an hour apart: no hourly violation, but the day total climbs.
+    for _ in range(DAILY_CAP // HOURLY_CAP):
+        for _ in range(HOURLY_CAP):
+            b.record()
+        clock.t += 3601
+    assert not b.allowed()
+    assert b.blocked_until() == pytest.approx(start + 86400)
+
+
+def test_daily_cap_frees_up_once_the_oldest_entry_is_a_day_old(tmp_path, clock, monkeypatch):
+    # Small caps keep the file writes few; the window arithmetic is the same at any cap.
+    monkeypatch.setattr(search_budget, "HOURLY_CAP", 5)
+    monkeypatch.setattr(search_budget, "DAILY_CAP", 10)
+    b = SearchBudget(str(tmp_path / "s.json"), now=clock)
+    for _ in range(2):
+        for _ in range(5):
+            b.record()
+        clock.t += 3601
+    assert not b.allowed()
+    clock.t += 86401 - 3601 * 2
+    assert b.allowed()
+
+
+def test_record_drops_entries_older_than_24_hours(tmp_path, clock):
+    path = tmp_path / "s.json"
+    b = SearchBudget(str(path), now=clock)
+    b.record()
+    clock.t += 86401
+    b.record()
+    assert json.loads(path.read_text(encoding="utf-8"))["timestamps"] == [clock.t]
+
+
+def test_save_is_atomic_and_leaves_no_temp_file(tmp_path, clock):
+    b = SearchBudget(str(tmp_path / "s.json"), now=clock)
+    b.record()
+    assert sorted(os.listdir(tmp_path)) == ["s.json"]
+
+
+@pytest.mark.parametrize("content", ["{not json", "", "[1, 2]", '{"timestamps": "nope"}'])
+def test_corrupt_ledger_starts_empty_and_never_raises(tmp_path, clock, content):
+    path = tmp_path / "s.json"
+    path.write_text(content, encoding="utf-8")
+    b = SearchBudget(str(path), now=clock)
+    assert b.allowed()
+    b.record()
+    assert json.loads(path.read_text(encoding="utf-8"))["timestamps"] == [clock.t]
+
+
+def test_missing_ledger_starts_empty(tmp_path, clock):
+    b = SearchBudget(str(tmp_path / "does_not_exist.json"), now=clock)
+    assert b.allowed()
+    assert b.blocked_until() is None
+
+
+def test_count_persists_across_two_instances_on_one_path(tmp_path, clock):
+    path = str(tmp_path / "s.json")
+    first = SearchBudget(path, now=clock)
+    for _ in range(HOURLY_CAP):
+        first.record()
+    second = SearchBudget(path, now=clock)
+    assert not second.allowed()
+
+
+def test_env_override_lowers_the_hourly_cap(tmp_path, clock, monkeypatch):
+    monkeypatch.setenv("SPOTIFY_HOURLY_CAP", "3")
+    b = SearchBudget(str(tmp_path / "s.json"), now=clock)
+    for _ in range(3):
+        b.record()
+    assert not b.allowed()
+
+
+def test_zero_means_unlimited(tmp_path, clock, monkeypatch):
+    monkeypatch.setattr(search_budget, "HOURLY_CAP", 2)
+    monkeypatch.setattr(search_budget, "DAILY_CAP", 2)
+    monkeypatch.setenv("SPOTIFY_HOURLY_CAP", "0")
+    monkeypatch.setenv("SPOTIFY_DAILY_CAP", "0")
+    b = SearchBudget(str(tmp_path / "s.json"), now=clock)
+    for _ in range(5):  # past both defaults (patched to 2): 0 must mean no cap at all
+        b.record()
+    assert b.allowed()
+    assert b.blocked_until() is None
+
+
+@pytest.mark.parametrize("raw", ["lots", "-5", ""])
+def test_invalid_env_falls_back_to_the_default(tmp_path, clock, monkeypatch, raw):
+    monkeypatch.setenv("SPOTIFY_HOURLY_CAP", raw)
+    b = SearchBudget(str(tmp_path / "s.json"), now=clock)
+    for _ in range(HOURLY_CAP):
+        b.record()
+    assert not b.allowed()
+
+
+def test_save_failure_is_logged_not_raised_and_still_counts(tmp_path, clock, caplog):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file, so it cannot be a directory", encoding="utf-8")
+    b = SearchBudget(str(blocker / "s.json"), now=clock)
+    with caplog.at_level(logging.WARNING):
+        for _ in range(HOURLY_CAP):
+            b.record()
+    assert not b.allowed()
+    assert "search budget" in caplog.text.lower()
+
+
+# ── _retry_call: the budget gate ────────────────────────────────────────────
+
+def test_exhausted_budget_refuses_search_with_zero_api_calls(tmp_path, clock, monkeypatch):
+    monkeypatch.setenv("SPOTIFY_HOURLY_CAP", "1")
+    b = SearchBudget(str(tmp_path / "s.json"), now=clock)
+    b.record()
+    monkeypatch.setattr(sc, "_search_budget", b)
+    sp = _FakeSp()
+    with pytest.raises(SearchBudgetExhausted):
+        sc._retry_call(sp, "search", q="x")
+    assert sp.search_calls == 0
+
+
+def test_budget_is_checked_before_each_retry_and_each_attempt_is_counted(tmp_path, clock, monkeypatch):
+    monkeypatch.setenv("SPOTIFY_HOURLY_CAP", "1")
+    b = SearchBudget(str(tmp_path / "s.json"), now=clock)
+    monkeypatch.setattr(sc, "_search_budget", b)
+    sp = _FakeSp([_limited("2")])  # first attempt is a 429; the retry must not reach Spotify
+    with pytest.raises(SearchBudgetExhausted):
+        sc._retry_call(sp, "search", q="x")
+    assert sp.search_calls == 1
+    assert json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))["timestamps"] == [clock.t]
+
+
+def test_every_search_attempt_is_recorded_including_retries(tmp_path, clock, monkeypatch):
+    b = SearchBudget(str(tmp_path / "s.json"), now=clock)
+    monkeypatch.setattr(sc, "_search_budget", b)
+    sp = _FakeSp([_limited("2"), {"tracks": {"items": []}}])
+    sc._retry_call(sp, "search", q="x")
+    assert sp.search_calls == 2
+    assert len(json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))["timestamps"]) == 2
+
+
+def test_non_search_calls_are_not_budgeted(tmp_path, clock, monkeypatch):
+    monkeypatch.setenv("SPOTIFY_HOURLY_CAP", "1")
+    b = SearchBudget(str(tmp_path / "s.json"), now=clock)
+    b.record()
+    monkeypatch.setattr(sc, "_search_budget", b)
+    sp = _FakeSp()
+    sc._retry_call(sp, "playlist", "pl")
+    assert sp.playlist_calls == 1
+
+
+# ── BL-36: cold limit applies to searches until a search has succeeded ──────
+
+def test_bl36_search_429s_use_the_cold_limit_after_a_playlist_get_succeeded():
+    sp = _FakeSp([_limited(), _limited(), _limited(), _limited(), _limited()])
+    sc._retry_call(sp, "playlist", "pl")  # a GET succeeds: _any_success is now True
+    assert sc._any_success
+    with pytest.raises(RateLimitAbort):
+        sc._retry_call(sp, "search", q="x")
+    assert sp.search_calls == sc.ABORT_CONSECUTIVE_429_COLD == 2
+
+
+def test_bl36_warm_search_keeps_the_five_429_limit_once_a_search_succeeded():
+    sp = _FakeSp([{"tracks": {"items": []}}] + [_limited("2")] * 5)
+    sc._retry_call(sp, "search", q="x")
+    assert sc._search_success
+    with pytest.raises(RateLimitAbort):
+        sc._retry_call(sp, "search", q="y")
+    assert sp.search_calls == 1 + sc.ABORT_CONSECUTIVE_429
+
+
+# ── BL-38: block ledger ─────────────────────────────────────────────────────
+
+def test_block_then_unblock_lines_are_written(tmp_path):
+    ledger = sc.BLOCK_LEDGER_PATH
+    sp = _FakeSp([_limited("68167")])
+    with pytest.raises(RateLimitAbort):
+        sc._retry_call(sp, "search", q="x")
+    rows = _lines(ledger)
+    assert [r["event"] for r in rows] == ["block"]
+    assert "68167" in rows[0]["reason"]
+    datetime.fromisoformat(rows[0]["at"])
+
+    sc._retry_call(_FakeSp(), "search", q="y")  # a search succeeds after the block
+    rows = _lines(ledger)
+    assert [r["event"] for r in rows] == ["block", "unblock"]
+    datetime.fromisoformat(rows[1]["at"])
+
+
+def test_unblock_is_written_once_not_on_every_success(tmp_path):
+    ledger = sc.BLOCK_LEDGER_PATH
+    with pytest.raises(RateLimitAbort):
+        sc._retry_call(_FakeSp([_limited("68167")]), "search", q="x")
+    sc._retry_call(_FakeSp(), "search", q="y")
+    sc._retry_call(_FakeSp(), "search", q="z")
+    assert [r["event"] for r in _lines(ledger)] == ["block", "unblock"]
+
+
+def test_a_playlist_success_does_not_write_an_unblock(tmp_path):
+    ledger = sc.BLOCK_LEDGER_PATH
+    with pytest.raises(RateLimitAbort):
+        sc._retry_call(_FakeSp([_limited("68167")]), "search", q="x")
+    sc._retry_call(_FakeSp(), "playlist", "pl")
+    assert [r["event"] for r in _lines(ledger)] == ["block"]
+
+
+def test_ledger_io_errors_never_raise(tmp_path, monkeypatch):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file", encoding="utf-8")
+    monkeypatch.setattr(sc, "BLOCK_LEDGER_PATH", str(blocker / "block_ledger.jsonl"))
+    with pytest.raises(RateLimitAbort):  # the abort itself still surfaces, not an OSError
+        sc._retry_call(_FakeSp([_limited("68167")]), "search", q="x")
+    sc._retry_call(_FakeSp(), "search", q="y")  # unblock write fails quietly
+
+
+# ── Search stage: budget exhaustion ends the run as done, not error ─────────
+
+def _golden_config():
+    return {
+        "spotify_client_id": "test",
+        "spotify_client_secret": "test",
+        "spotify_redirect_uri": "http://localhost:8888",
+        "spotify_playlist_id": "test_playlist",
+        "audiomirror_path": GOLDEN_LIBRARY,
+    }
+
+
+class _BudgetOutClient(SimulatedSpotifyClient):
+    """Simulated client whose search raises SearchBudgetExhausted after `allow` searches."""
+
+    def __init__(self, fixture_data, allow):
+        super().__init__(fixture_data=fixture_data)
+        self.allow = allow
+        self.search_calls = 0
+
+    def search_track(self, track):
+        self.search_calls += 1
+        if self.search_calls > self.allow:
+            raise SearchBudgetExhausted("budget gone")
+        return super().search_track(track)
+
+
+def test_budget_exhaustion_in_search_ends_done_with_resume_note(tmp_path, caplog):
+    with open(GOLDEN_RESPONSES, "r", encoding="utf-8") as fh:
+        fixture = json.load(fh)
+    fixture["initial_playlist"] = []
+    client = _BudgetOutClient(fixture, allow=2)
+    history_path = str(tmp_path / "history.json")
+    status_path = str(tmp_path / "status.json")
+
+    with caplog.at_level(logging.INFO):
+        result = run_pipeline(
+            client=client,
+            config=_golden_config(),
+            history_store=HistoryStore(history_path),
+            history_path=history_path,
+            report_dir=str(tmp_path / "reports"),
+            search_delay=0,
+            interactive=False,
+            status_path=status_path,
+        )
+
+    assert client.search_calls == 3  # the third search raised and the stage stopped there
+    assert result["searched"] == 10
+    assert "Search budget used up, resuming later" in caplog.text
+    with open(history_path, "r", encoding="utf-8") as fh:
+        assert len(json.load(fh)["tracks"]) == 2
+
+    status = read_status(status_path)
+    assert status["state"] == "done"
+    assert status["error"] is None
+    assert status["summary"]["note"] == "Search budget used up, resuming later"
