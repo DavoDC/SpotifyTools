@@ -1,12 +1,22 @@
 # Spotify Web API Reference - SpotifyTools
 
-**Last verified:** 2026-03-10
-**Source:** https://developer.spotify.com/documentation/web-api
+**Last verified:** 2026-03-10 **Source:** https://developer.spotify.com/documentation/web-api
 
 > **NEVER GUESS DOCS URLs.** Navigate from https://developer.spotify.com/documentation/web-api, fetch that page first to get real link slugs, then fetch the specific page. Guessing slugs wastes time and returns 404s.
 
 > **IMPORTANT:** Spotify has deprecated all `/tracks` endpoints and replaced them with `/items`.
 > Always check this file before making any API calls. Never assume old endpoint behaviour.
+
+---
+
+## The developer dashboard
+
+App settings and usage graphs live at https://developer.spotify.com/dashboard (sign in as the app owner, open the app, then Basic Information, User Management or Metrics).
+
+- **Development mode:** the app can serve at most 5 named users (User Management). Spotify publishes no request limit for this mode, and the dashboard shows no quota or block status.
+- **Metrics tab:** daily and monthly active users, requests per endpoint over time, and top countries. The Endpoints graph shows how many calls a burst really made.
+- **Refresh token lifetime:** 180 days, so the one-time sign-in must be repeated about every six months.
+- **Redirect URI** must match the one in `config/config.json` exactly.
 
 ---
 
