@@ -77,7 +77,9 @@ def _detail_row(track: dict) -> dict:
 
 ABORT_RETRY_AFTER_S = 120   # a Retry-After this long is a block, not a burst: stop the run
 ABORT_CONSECUTIVE_429 = 5   # this many 429s in a row with no success in between: stop the run
+ABORT_CONSECUTIVE_429_COLD = 2  # same, but only until one call has succeeded in this process (cold start)
 _consecutive_429 = 0
+_any_success = False        # True once any _retry_call succeeded in this process
 
 
 class RateLimitAbort(RuntimeError):
@@ -86,7 +88,7 @@ class RateLimitAbort(RuntimeError):
 
 def _retry_call(sp, method_name: str, *args, **kwargs):
     """Generic retry wrapper for any Spotify API call. Raises RateLimitAbort on a long Retry-After or repeated 429s."""
-    global _consecutive_429
+    global _consecutive_429, _any_success
     import requests.exceptions as req_exc
     func = getattr(sp, method_name)
     logging.info(f"[API] -> {method_name}")
@@ -96,6 +98,7 @@ def _retry_call(sp, method_name: str, *args, **kwargs):
             result = func(*args, **kwargs)
             logging.debug(f"[API] {method_name} succeeded (attempt {attempt + 1})")
             _consecutive_429 = 0
+            _any_success = True
             return result
         except spotipy.exceptions.SpotifyException as e:
             if e.http_status == 429:
@@ -105,7 +108,8 @@ def _retry_call(sp, method_name: str, *args, **kwargs):
                     retry_after = int(header) if header is not None else 10
                 except (TypeError, ValueError):
                     retry_after = 10
-                if retry_after > ABORT_RETRY_AFTER_S or _consecutive_429 >= ABORT_CONSECUTIVE_429:
+                limit = ABORT_CONSECUTIVE_429 if _any_success else ABORT_CONSECUTIVE_429_COLD
+                if retry_after > ABORT_RETRY_AFTER_S or _consecutive_429 >= limit:
                     logging.error(f"Rate limit abort on {method_name}: Retry-After={header!r}, {_consecutive_429} 429s in a row")
                     raise RateLimitAbort(
                         f"Spotify rate limit: Retry-After={header if header is not None else 'not sent'}, "

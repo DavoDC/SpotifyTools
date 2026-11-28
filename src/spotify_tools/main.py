@@ -37,7 +37,8 @@ SAVE_INTERVAL = 25
 FLUSH_INTERVAL = 100
 STATUS_PROGRESS_INTERVAL = 10
 
-SEARCH_DELAY_S = 0.5
+SEARCH_DELAY_S = 2.0
+MAX_SEARCHES_PER_RUN = 300  # env SPOTIFY_MAX_SEARCHES overrides; 0 = unlimited
 POST_BULK_DELAY_S = 15
 
 
@@ -178,6 +179,18 @@ def run_pipeline(client: SpotifyInterface,
         raise
 
 
+def _max_searches_per_run() -> int:
+    """Search cap for one run: SPOTIFY_MAX_SEARCHES when set to a valid number, else the default. 0 = unlimited."""
+    raw = os.environ.get("SPOTIFY_MAX_SEARCHES")
+    if raw is None:
+        return MAX_SEARCHES_PER_RUN
+    try:
+        value = int(raw)
+    except ValueError:
+        return MAX_SEARCHES_PER_RUN
+    return value if value >= 0 else MAX_SEARCHES_PER_RUN
+
+
 def _run_pipeline(client: SpotifyInterface,
                   config: dict,
                   history_store: HistoryStore,
@@ -308,6 +321,8 @@ def _run_pipeline(client: SpotifyInterface,
     history_dirty = False
     rate_abort = ""  # set when Spotify throttled hard and the search stage stopped early
     search_start = datetime.now()
+    max_searches = _max_searches_per_run()
+    searches_done = 0
 
     if n > 0:
         status.stage_start("search", total=n)
@@ -317,12 +332,16 @@ def _run_pipeline(client: SpotifyInterface,
         CONF_SYMBOL = {"exact": "+ EXACT", "high": "+ HIGH ", "low": "- LOW  ", "none": "- NOT FOUND"}
 
         for i, t in enumerate(plan.to_search, 1):
+            if max_searches and searches_done >= max_searches:
+                logging.info(f"Search cap reached ({searches_done}), resuming next run")
+                break  # not an error: the run saves history and finishes as done
             key = track_key(t)
             label = f"{t['primary_artist']} - {t['title']}"
 
             if interactive:
                 print(f"  [{i:>{len(str(n))}}/{n}] {label[:55]:<55}", end="", flush=True)
 
+            searches_done += 1
             try:
                 matches = client.search_track(t)
             except RateLimitAbort as e:
