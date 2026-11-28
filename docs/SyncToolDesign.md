@@ -27,7 +27,6 @@ src/spotify_tools/
   history_store.py     - Atomic JSON, backup, v1->v2 migration
   reconciler.py        - Deterministic state diff algorithm
   report_generator.py  - Markdown reports
-  lockfile.py          - Concurrent run protection
   acquire.py           - Liked Songs -> playlist orchestration (library use)
   open_playlist.py     - Playlist helpers (ID parsing, search links, track listing)
   diagnose.py          - Auth diagnostic

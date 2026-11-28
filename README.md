@@ -147,8 +147,7 @@ SpotifyTools/
 │       ├── history_store.py    # Safe JSON persistence
 │       ├── reconciler.py       # Deterministic sync algorithm
 │       ├── report_generator.py # Markdown reports
-│       ├── run_lock.py         # Single-run lock (data/run.lock)
-│       └── lockfile.py         # Old PID lock, no longer used by main (see run_lock.py)
+│       └── run_lock.py         # Single-run lock (data/run.lock)
 ├── tests/
 │   ├── unit/                   # Unit tests
 │   ├── golden/                 # End-to-end golden path tests
