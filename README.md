@@ -8,6 +8,8 @@ Python gateway to Spotify, built to be reused by other projects (the same idea a
 
 All Spotify logic lives here: authentication, a rate-limit-safe API client, track search and match scoring, playlist read and write, Liked Songs handling, and an offline simulator for tests. Your own app imports it and never talks to Spotify directly.
 
+Spotify can block an app for many hours after a search burst, so the client protects itself: a rolling search budget (150 an hour, 600 a day, kept in `data/search_ledger.json`, env `SPOTIFY_HOURLY_CAP` and `SPOTIFY_DAILY_CAP`), a stop after 2 or 5 refused calls, a 300 search cap per run, and a block ledger (`data/block_ledger.jsonl`) that records when a block starts and ends.
+
 It also ships one ready-made tool: a CLI that syncs an offline music library (an AudioMirror-style XML library export) to a Spotify playlist.
 
 ## Design boundary
