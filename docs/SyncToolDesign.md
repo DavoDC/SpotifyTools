@@ -117,13 +117,18 @@ Both issues below were fixed; see the "Resolved" section of CLAUDE.md. They are 
 
 ### Rate-limit design and the 2026-11-27 incident
 
-**Incident.** A full run (2663 tracks) reached 650, then Spotify returned a steady stream of 429s (about 126 over 23 minutes, roughly 1 search per 1.4 s). The old code kept retrying with a 10 s default wait, which only prolongs a block. The run was killed by hand.
+**Incident.** A full run (2663 tracks) reached 701 searches in 16 minutes (about 43 a minute), then Spotify returned a steady stream of 429s (about 126 over 23 minutes, one every 11 s). The old code kept retrying with a 10 s default wait, which only prolongs a block. The run was killed by hand.
 
 **Timeline (all history of this block).**
-- 2026-11-27 21:40: full run starts. About 22:18: block at track 650 of 2663, then about 126 429s over 23 min (the old code retried).
+- 2026-11-27 21:40: full run starts. 21:57:35: first 429 after 701 searches (run log line 9178), then 126 429s until 22:21 (the old code retried). An earlier version of this doc said 22:18 and 650 searches; the log says otherwise.
+- 2026-11-28 06:42:18: one search succeeded (8 h 44 m after the first 429) and the next call 429ed one second later, so the block was partial or intermittent, not cleared.
 - 2026-11-28 02:26: the calling app's auto-sync starts a run after its 4 h pause. First search 429, no `Retry-After` header, abort after 5 429s (1.7 min).
 - 2026-11-28 06:41: second auto-sync attempt, same result. Auto-sync backs off 4 h then 8 h.
 - By 13:30 the block had lasted 14 h or more. Spotify never sends `Retry-After` for it, so the length is unknown. Open question (backlog): whether it covers all calls or search only.
+
+**Every earlier occurrence (run logs, March to November 2026).** Five logged runs hit their first 429 after 699 to 701 searches, at paces from 43 to 115 a minute: 2026-03-12 (700, the process then slept silently for 6 h inside urllib3), 03-14, 03-22, 03-24 and 03-28 (each log stops on the 429 line), and 11-27 (701). The count stayed near 700 while the pace varied nearly threefold, so the trigger looks like a cumulative count (per session, day or rolling window; five samples cannot tell which), not a per-minute rate. No numeric `Retry-After` was ever logged: the 10 s in old lines is the client's fallback label and the 11-28 lines say "not sent". The March hangs were silent retries and the fix then was pacing (0.1 to 0.5 s), which did not stop the same 700 wall. That is why the budget now sits below it (600 a day, 300 a run).
+
+**Other findings.** A 14:13 burst on 2026-11-28 had two overlapping processes page playlists at about 100 to 115 calls a minute and get 429s on playlist reads (recovered in 1 s), so playlist paging has no pace limit and a second process doubles the rate; the run lock closes that. A 502 on search was logged as a rate-limit sleep (one extra "429" in the counts). The 11-28 02:27, 06:42, 14:14 and 18:25 attempts each cost 108 playlist reads before the first search, which is why a probe is not free.
 
 **What Spotify documents.** A rolling 30 second window, with `Retry-After` in seconds on a 429. No numbers are published for development-mode apps. Community reports (not confirmed by Spotify) describe dev-mode apps blocked for many hours, one with `Retry-After: 68167` (about 19 h).
 
@@ -145,7 +150,7 @@ Both issues below were fixed; see the "Resolved" section of CLAUDE.md. They are 
 
 | Block start | First success | Length | Requests in the burst before it | Header sent |
 |---|---|---|---|---|
-| 2026-11-27 about 22:18 | not yet (still blocked 2026-11-28 18:26) | over 20 h | 650 searches in about 38 min | none |
+| 2026-11-27 21:57 | one search at 2026-11-28 06:42:18, then 429 again; no later search success (still blocked 18:26) | over 20 h (8 h 44 m to the one partial success) | 701 searches in 16 min | none |
 
 **Prevention in place.** Stop at the first sign (2 cold or 5 warm 429s), no retry into a block, 300 searches per run, 2 s pace, 4 h pause then 4 to 12 h backoff, auto-sync off in demo GUIs, launch audit log. Added 2026-11-28 (commit ec0e5d4): a persisted rolling search budget (`search_budget.py`, 150 per hour, 600 per day, every real search attempt counted, a search over budget makes no call and the run ends `done`), a per-kind cold abort (only a successful search relaxes the 2-429 limit), and a block ledger (`data/block_ledger.jsonl`: a `block` line on each abort, an `unblock` line on the first search success after one). Added after commit ec0e5d4: adaptive caps (each block halves the hourly and daily caps, floors 20 and 80; each full clean day after the block lifts them 25 percent, rounded up, back to the ceilings; state in `data/cap_state.json`), hard env ceilings (`SPOTIFY_HOURLY_CAP` and `SPOTIFY_DAILY_CAP` set the ceiling, clamped to 300 and 1200; 0 and invalid values are rejected with a warning, so there is no unlimited mode), and a single-run lock (`data/run.lock` holds pid and epoch; a live holder is never taken over, while a dead, unreadable or six-hour-old lock is; a real run refuses to start with no API call while another holds it). Read a block's length from its FIRST `block` line since the last `unblock` to that `unblock`; repeated probe aborts add more `block` lines. The ledger starts empty, so the 2026-11-27 block is timed from the table above. **Remaining gap:** the calling app does not yet read the budget (it reruns every 30 min and is refused for free), and the 150 and 600 caps are guesses until a block is measured.
 
