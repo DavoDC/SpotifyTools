@@ -139,6 +139,16 @@ Both issues below were fixed; see the "Resolved" section of CLAUDE.md. They are 
 - Recovery in the calling app's auto-sync: failure waits are 4 h doubling to 12 h (a probe costs 2 requests, so a short cap finds the unblock soon); a failed run that still advanced history does not double the wait; a clean chunk is followed by another after 30 min while tracks remain unsearched, and by 6 h once caught up. So when the block lifts the catch-up finishes in a few hours of small bursts.
 - If the first searches 429 again, the circuit breaker stops it within seconds instead of 23 minutes.
 
+**How long blocks last (research 2026-11-28).** Spotify publishes no maximum and no development-mode figure; the only rule is the rolling 30 second window. Community reports show long `Retry-After` values: about 12 to 21 hours, one of 49000 s (13.6 h), one of 68167 s (19 h), some on catalog endpoints after a few clean calls. All anecdotal. Our block sends no header at all, so the length can only be measured. Planning figure until measured: assume up to 24 h, never retry early.
+
+**Measured blocks (fill in when a block ends).**
+
+| Block start | First success | Length | Requests in the burst before it | Header sent |
+|---|---|---|---|---|
+| 2026-11-27 about 22:18 | not yet (still blocked 2026-11-28 18:26) | over 20 h | 650 searches in about 38 min | none |
+
+**Prevention in place.** Stop at the first sign (2 cold or 5 warm 429s), no retry into a block, 300 searches per run, 2 s pace, 4 h pause then 4 to 12 h backoff, auto-sync off in demo GUIs, launch audit log. **Gap:** nothing yet limits searches per hour or per day across runs (BL-37), and the block start and end are not recorded by the kit (BL-38).
+
 **Not built yet (backlog).** Jitter on the pace; caching NONE results (about 21% of searches are NONE and each costs a second fallback search); a single probe search before a full run.
 
 ### Unicode Artist Name Bug (resolved)
