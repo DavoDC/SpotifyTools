@@ -176,6 +176,13 @@ def run_pipeline(client: SpotifyInterface,
     try:
         return _run_pipeline(client, config, history_store, history_path,
                              report_dir, search_delay, interactive, status)
+    except SearchBudgetExhausted:
+        # The call budget ran out outside the search stage (playlist reads or writes): not an error.
+        # History is saved by the stages that ran; the run ends done and the next run resumes.
+        logging.warning(f"{BUDGET_NOTE} (outside the search stage)")
+        summary = {"note": BUDGET_NOTE}
+        status.finish(summary)
+        return summary
     except Exception as e:
         status.fail(str(e))
         raise
@@ -234,6 +241,8 @@ def _run_pipeline(client: SpotifyInterface,
         user = client.current_user()
         logging.info(f"  Authenticated as: {user.get('display_name')}")
         print(f"  Logged in as: {user.get('display_name')} ({user.get('id')})")
+    except SearchBudgetExhausted:
+        raise  # run_pipeline ends the run as done with a resume note
     except Exception as e:
         logging.error(f"Auth failed: {e}")
         print(f"  ERROR: Could not authenticate: {e}")
@@ -244,6 +253,8 @@ def _run_pipeline(client: SpotifyInterface,
     try:
         playlist_uris = client.get_playlist_uris(playlist_id)
         print(f"  Playlist has {len(playlist_uris)} unique tracks")
+    except SearchBudgetExhausted:
+        raise  # run_pipeline ends the run as done with a resume note
     except Exception as e:
         logging.error(f"Failed to read playlist: {e}")
         print(f"  ERROR: Could not read playlist: {e}")

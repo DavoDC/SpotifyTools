@@ -482,6 +482,36 @@ class _BudgetOutClient(SimulatedSpotifyClient):
         return super().search_track(track)
 
 
+class _CallBudgetOutClient(SimulatedSpotifyClient):
+    """Simulated client whose playlist read raises SearchBudgetExhausted (call budget spent, RATE-9)."""
+
+    def get_playlist_uris(self, playlist_id):
+        raise SearchBudgetExhausted("Call budget used up (hourly cap); no request was sent.")
+
+
+def test_call_budget_exhaustion_outside_search_ends_done_not_error(tmp_path):
+    with open(GOLDEN_RESPONSES, "r", encoding="utf-8") as fh:
+        fixture = json.load(fh)
+    status_path = str(tmp_path / "status.json")
+    history_path = str(tmp_path / "history.json")
+
+    run_pipeline(
+        client=_CallBudgetOutClient(fixture_data=fixture),
+        config=_golden_config(),
+        history_store=HistoryStore(history_path),
+        history_path=history_path,
+        report_dir=str(tmp_path / "reports"),
+        search_delay=0,
+        interactive=False,
+        status_path=status_path,
+    )
+
+    status = read_status(status_path)
+    assert status["state"] == "done"
+    assert status["error"] is None
+    assert status["summary"]["note"] == "Search budget used up, resuming later"
+
+
 def test_budget_exhaustion_in_search_ends_done_with_resume_note(tmp_path, caplog):
     with open(GOLDEN_RESPONSES, "r", encoding="utf-8") as fh:
         fixture = json.load(fh)
