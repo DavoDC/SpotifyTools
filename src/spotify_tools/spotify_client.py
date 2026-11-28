@@ -17,7 +17,7 @@ from spotify_tools.spotify_interface import SpotifyInterface, AddResult, RemoveR
 from spotify_tools.matcher import clean_title, clean_artist, score_match
 from spotify_tools.paths import REPO_ROOT
 from spotify_tools.search_budget import (
-    SearchBudget, SearchBudgetExhausted, SEARCH_LEDGER_PATH, CAP_STATE_PATH,
+    CallBudget, CALL_LEDGER_PATH, SearchBudget, SearchBudgetExhausted, SEARCH_LEDGER_PATH, CAP_STATE_PATH,
 )
 
 SCOPES = (
@@ -89,6 +89,7 @@ _any_success = False        # True once any _retry_call succeeded in this proces
 _search_success = False     # BL-36: True once a search call succeeded; searches use the warm limit only after this
 _unblock_streak = 0         # RATE-7: consecutive search successes since the last 429; two in a row write unblock after a block
 _search_budget: SearchBudget | None = None  # lazy default; tests replace it
+_call_budget_store: CallBudget | None = None  # RATE-6: every non-search attempt; lazy default, tests replace it
 
 
 class RateLimitAbort(RuntimeError):
@@ -100,6 +101,13 @@ def _budget() -> SearchBudget:
     if _search_budget is None:
         _search_budget = SearchBudget(SEARCH_LEDGER_PATH, cap_state_path=CAP_STATE_PATH)
     return _search_budget
+
+
+def _call_budget() -> CallBudget:
+    global _call_budget_store
+    if _call_budget_store is None:
+        _call_budget_store = CallBudget(CALL_LEDGER_PATH)
+    return _call_budget_store
 
 
 def _ledger_append(event: str, reason: str | None = None, path: str | None = None) -> None:
@@ -129,33 +137,35 @@ def _last_block_event(path: str | None = None) -> str | None:
         return None
 
 
-def _attempt(func, is_search: bool, budget: SearchBudget, *args, **kwargs):
-    """One real request. Every search attempt is counted, success or failure, because each one reaches Spotify."""
+def _attempt(func, budget, *args, **kwargs):
+    """One real request. Every attempt is counted, success or failure, because each one reaches Spotify."""
     try:
         return func(*args, **kwargs)
     finally:
-        if is_search:
-            budget.record()
+        budget.record()
 
 
 def _retry_call(sp, method_name: str, *args, **kwargs):
     """Generic retry wrapper for any Spotify API call. Raises RateLimitAbort on a long Retry-After or repeated 429s.
 
-    Searches also pass the rolling search budget: each attempt is checked before it is sent
-    (SearchBudgetExhausted, no API call, when the budget is used up) and recorded after it is sent.
+    Every attempt passes a budget first: searches the rolling search budget (hourly and daily),
+    other calls the call budget (RATE-6, hourly). An attempt over budget raises SearchBudgetExhausted
+    with no API call, and each attempt is recorded after it is sent.
     """
     global _consecutive_429, _any_success, _search_success, _unblock_streak
     import requests.exceptions as req_exc
     func = getattr(sp, method_name)
     is_search = method_name == "search"
-    budget = _budget() if is_search else None
+    budget = _budget() if is_search else _call_budget()
     logging.info(f"[API] -> {method_name}")
     logging.debug(f"[API] {method_name} args={args[:1] if args else ''} kwargs_keys={list(kwargs.keys())}")
     for attempt in range(MAX_RETRY):
-        if is_search and not budget.allowed():
-            raise SearchBudgetExhausted("Search budget used up (hourly or daily cap); no search was sent.")
+        if not budget.allowed():
+            if is_search:
+                raise SearchBudgetExhausted("Search budget used up (hourly or daily cap); no search was sent.")
+            raise SearchBudgetExhausted("Call budget used up (hourly cap); no request was sent.")
         try:
-            result = _attempt(func, is_search, budget, *args, **kwargs)
+            result = _attempt(func, budget, *args, **kwargs)
             logging.debug(f"[API] {method_name} succeeded (attempt {attempt + 1})")
             _consecutive_429 = 0
             _any_success = True

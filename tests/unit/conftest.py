@@ -7,10 +7,11 @@ can never write the real ledgers.
 import pytest
 
 from spotify_tools import spotify_client as sc
-from spotify_tools.search_budget import SearchBudget
+from spotify_tools.search_budget import CallBudget, SearchBudget
 
 
 @pytest.fixture(autouse=True)
 def _isolate_spotify_ledgers(monkeypatch, tmp_path):
     monkeypatch.setattr(sc, "_search_budget", SearchBudget(str(tmp_path / "search_ledger.json")))
+    monkeypatch.setattr(sc, "_call_budget_store", CallBudget(str(tmp_path / "call_ledger.json")))
     monkeypatch.setattr(sc, "BLOCK_LEDGER_PATH", str(tmp_path / "block_ledger.jsonl"))

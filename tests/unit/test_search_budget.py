@@ -17,7 +17,8 @@ from spotify_tools.history_store import HistoryStore
 from spotify_tools.main import run_pipeline
 from spotify_tools.paths import REPO_ROOT
 from spotify_tools.search_budget import (
-    DAILY_CAP, HOURLY_CAP, SEARCH_LEDGER_PATH, SearchBudget, SearchBudgetExhausted,
+    CALL_HOURLY_CAP, CALL_LEDGER_PATH, CallBudget, DAILY_CAP, HOURLY_CAP, SEARCH_LEDGER_PATH,
+    SearchBudget, SearchBudgetExhausted,
 )
 from spotify_tools.spotify_client import RateLimitAbort
 from spotify_tools.spotify_simulator import SimulatedSpotifyClient
@@ -261,7 +262,7 @@ def test_every_search_attempt_is_recorded_including_retries(tmp_path, clock, mon
     assert len(json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))["timestamps"]) == 2
 
 
-def test_non_search_calls_are_not_budgeted(tmp_path, clock, monkeypatch):
+def test_a_full_search_budget_does_not_block_non_search_calls(tmp_path, clock, monkeypatch):
     monkeypatch.setenv("SPOTIFY_HOURLY_CAP", "1")
     b = SearchBudget(str(tmp_path / "s.json"), now=clock)
     b.record()
@@ -269,6 +270,99 @@ def test_non_search_calls_are_not_budgeted(tmp_path, clock, monkeypatch):
     sp = _FakeSp()
     sc._retry_call(sp, "playlist", "pl")
     assert sp.playlist_calls == 1
+
+
+# ── RATE-6: the call ledger budgets every non-search call ───────────────────
+
+class _PlaylistSp:
+    """playlist() plays a script: exceptions raise, anything else returns."""
+
+    def __init__(self, script=()):
+        self.script = list(script)
+        self.playlist_calls = 0
+
+    def playlist(self, *a, **k):
+        self.playlist_calls += 1
+        step = self.script.pop(0) if self.script else {"items": {"items": []}}
+        if isinstance(step, Exception):
+            raise step
+        return step
+
+
+@pytest.fixture
+def call_budget(tmp_path, clock, monkeypatch):
+    b = CallBudget(str(tmp_path / "call_ledger.json"), now=clock)
+    monkeypatch.setattr(sc, "_call_budget_store", b)
+    return b
+
+
+def test_default_call_ledger_path_and_ceilings():
+    assert CALL_LEDGER_PATH == os.path.join(REPO_ROOT, "data", "call_ledger.json")
+    assert CALL_HOURLY_CAP == 400
+    assert search_budget.CALL_HOURLY_MAX == 800
+
+
+def test_call_cap_refuses_the_next_call_once_the_hour_is_full(tmp_path, clock, monkeypatch):
+    monkeypatch.setenv("SPOTIFY_CALL_HOURLY_CAP", "3")
+    b = CallBudget(str(tmp_path / "c.json"), now=clock)
+    for _ in range(3):
+        assert b.allowed()
+        b.record()
+    assert not b.allowed()
+    assert b.blocked_until() == pytest.approx(clock.t + 3600)
+    clock.t += 3601
+    assert b.allowed()
+
+
+def test_call_cap_env_above_800_is_clamped_with_a_warning(tmp_path, clock, monkeypatch, caplog):
+    monkeypatch.setenv("SPOTIFY_CALL_HOURLY_CAP", "5000")
+    with caplog.at_level(logging.WARNING):
+        b = CallBudget(str(tmp_path / "c.json"), now=clock)
+    for _ in range(800):
+        b.record()
+    assert not b.allowed()
+    assert "SPOTIFY_CALL_HOURLY_CAP" in caplog.text
+
+
+@pytest.mark.parametrize("raw", ["0", "-1", "lots"])
+def test_call_cap_rejected_env_uses_the_default_400(tmp_path, clock, monkeypatch, raw):
+    monkeypatch.setenv("SPOTIFY_CALL_HOURLY_CAP", raw)
+    b = CallBudget(str(tmp_path / "c.json"), now=clock)
+    for _ in range(CALL_HOURLY_CAP):
+        b.record()
+    assert not b.allowed()
+
+
+def test_non_search_call_over_the_cap_raises_before_any_request(call_budget):
+    for _ in range(CALL_HOURLY_CAP):
+        call_budget.record()
+    sp = _PlaylistSp()
+    with pytest.raises(SearchBudgetExhausted):
+        sc._retry_call(sp, "playlist", "pl")
+    assert sp.playlist_calls == 0
+
+
+def test_every_non_search_attempt_is_recorded_including_retries(call_budget):
+    sp = _PlaylistSp([_limited("2"), {"items": {"items": []}}])
+    sc._retry_call(sp, "playlist", "pl")
+    assert sp.playlist_calls == 2
+    assert len(json.loads(open(call_budget._path, encoding="utf-8").read())["timestamps"]) == 2
+
+
+def test_call_budget_is_checked_before_each_non_search_retry(call_budget):
+    call_budget._ceiling = 1  # the fixture budget was built with the default; one call fills it
+    sp = _PlaylistSp([_limited("2")])  # the 429 is attempt 1; the retry must not reach Spotify
+    with pytest.raises(SearchBudgetExhausted):
+        sc._retry_call(sp, "playlist", "pl")
+    assert sp.playlist_calls == 1
+
+
+def test_a_full_call_budget_does_not_block_searches(call_budget):
+    for _ in range(CALL_HOURLY_CAP):
+        call_budget.record()
+    sp = _FakeSp()
+    sc._retry_call(sp, "search", q="x")
+    assert sp.search_calls == 1
 
 
 # ── BL-36: cold limit applies to searches until a search has succeeded ──────

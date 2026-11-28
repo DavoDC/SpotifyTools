@@ -15,6 +15,10 @@ SPOTIFY_HOURLY_CAP and SPOTIFY_DAILY_CAP set the ceiling. The hard maxima are
 negative value or a non-number is rejected and the default ceiling applies.
 Every clamp or rejection is logged as a warning. There is no unlimited mode.
 
+Call ledger (RATE-6): data/call_ledger.json holds the same shape for every non-search API
+attempt. CallBudget allows 400 per rolling hour by default; SPOTIFY_CALL_HOURLY_CAP sets the
+ceiling, clamped to 800, with no unlimited mode. It has no adaptive halving.
+
 Ledger: data/search_ledger.json holds {"timestamps": [epoch seconds, ...]}.
 Cap state: data/cap_state.json holds {"hourly", "daily", "changed_at"}; a
 missing or unusable file means the ceilings apply.
@@ -36,11 +40,14 @@ HOURLY_MAX = 300   # hard maximum for SPOTIFY_HOURLY_CAP
 DAILY_MAX = 1200   # hard maximum for SPOTIFY_DAILY_CAP
 HOURLY_FLOOR = 20  # a block never halves the hourly cap below this
 DAILY_FLOOR = 80   # a block never halves the daily cap below this
+CALL_HOURLY_CAP = 400  # default ceiling for every non-search API call per rolling hour (RATE-6)
+CALL_HOURLY_MAX = 800  # hard maximum for SPOTIFY_CALL_HOURLY_CAP
 HOUR_S = 3600
 DAY_S = 86400
 
 SEARCH_LEDGER_PATH = os.path.join(REPO_ROOT, "data", "search_ledger.json")
 CAP_STATE_PATH = os.path.join(REPO_ROOT, "data", "cap_state.json")
+CALL_LEDGER_PATH = os.path.join(REPO_ROOT, "data", "call_ledger.json")
 
 
 class SearchBudgetExhausted(RuntimeError):
@@ -131,22 +138,87 @@ def _write_json_atomic(path: str, payload: dict) -> None:
         raise
 
 
-class SearchBudget:
+class _RollingLedger:
+    """Attempt timestamps in one JSON ledger, with the rolling-window check every budget shares.
+
+    A subclass says which windows must hold (_windows) and how far back record() keeps entries.
+    A missing or corrupt ledger counts as empty. A failed save is logged, and the attempt still
+    counts in memory so the cap holds for the rest of the process.
+    """
+
+    KEEP_S = DAY_S               # record() drops entries older than this
+    LABEL = "budget ledger"      # names the ledger in the save-failure warning
+
+    def __init__(self, path: str, now=time.time):
+        self._path = path
+        self._now = now
+        self._unsaved: list[float] = []  # attempts whose save failed; kept in memory so the cap still holds
+
+    def _windows(self) -> list[tuple[int, int]]:
+        """(cap, span in seconds) pairs that must all hold for an attempt to be allowed."""
+        raise NotImplementedError
+
+    def _read(self) -> list[float]:
+        try:
+            with open(self._path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            return []
+        stamps = data.get("timestamps") if isinstance(data, dict) else None
+        if not isinstance(stamps, list):
+            return []
+        return [float(t) for t in stamps
+                if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)]
+
+    def blocked_until(self) -> float | None:
+        """Epoch second when the next attempt becomes allowed, or None when one is allowed now."""
+        now = self._now()
+        entries = self._read() + self._unsaved
+        until = None
+        for cap, span in self._windows():
+            recent = sorted(t for t in entries if t > now - span)
+            if len(recent) >= cap:
+                # The entry at index len - cap must age out before the count drops below the cap.
+                candidate = recent[len(recent) - cap] + span
+                until = candidate if until is None else max(until, candidate)
+        return until
+
+    def allowed(self) -> bool:
+        return self.blocked_until() is None
+
+    def record(self) -> None:
+        """Log one attempt and save. A save failure is logged, never raised."""
+        now = self._now()
+        self._unsaved.append(now)
+        keep = [t for t in self._read() + self._unsaved if t > now - self.KEEP_S]
+        try:
+            _write_json_atomic(self._path, {"timestamps": keep})
+        except OSError as e:
+            logging.warning(f"Could not save {self.LABEL} {self._path}: {e}")
+            return
+        self._unsaved = []
+
+
+class SearchBudget(_RollingLedger):
     """Counts search attempts over a rolling hour and a rolling day, persisted at path.
 
     cap_state_path defaults to cap_state.json beside the ledger, so a budget
     built on a tmp_path never touches the real data/ folder.
     """
 
+    LABEL = "search budget ledger"
+
     def __init__(self, path: str, now=time.time, cap_state_path: str | None = None):
-        self._path = path
-        self._now = now
+        super().__init__(path, now)
         if cap_state_path is None:
             cap_state_path = os.path.join(os.path.dirname(os.path.abspath(path)), "cap_state.json")
         self._cap_state_path = cap_state_path
         self._hourly_ceiling = _cap_from_env("SPOTIFY_HOURLY_CAP", HOURLY_CAP, HOURLY_MAX)
         self._daily_ceiling = _cap_from_env("SPOTIFY_DAILY_CAP", DAILY_CAP, DAILY_MAX)
-        self._unsaved: list[float] = []  # attempts whose save failed; kept in memory so the cap still holds
+
+    def _windows(self) -> list[tuple[int, int]]:
+        hourly, daily = self.caps()
+        return [(hourly, HOUR_S), (daily, DAY_S)]
 
     def caps(self) -> tuple[int, int]:
         """The (hourly, daily) caps in force right now."""
@@ -167,43 +239,21 @@ class SearchBudget:
         except OSError as e:
             logging.warning(f"Could not save search cap state {self._cap_state_path}: {e}")
 
-    def _read(self) -> list[float]:
-        try:
-            with open(self._path, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
-        except (OSError, ValueError):
-            return []
-        stamps = data.get("timestamps") if isinstance(data, dict) else None
-        if not isinstance(stamps, list):
-            return []
-        return [float(t) for t in stamps
-                if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)]
 
-    def blocked_until(self) -> float | None:
-        """Epoch second when the next search becomes allowed, or None when one is allowed now."""
-        now = self._now()
-        entries = self._read() + self._unsaved
-        hourly, daily = self.caps()
-        until = None
-        for cap, span in ((hourly, HOUR_S), (daily, DAY_S)):
-            recent = sorted(t for t in entries if t > now - span)
-            if len(recent) >= cap:
-                # The entry at index len - cap must age out before the count drops below the cap.
-                candidate = recent[len(recent) - cap] + span
-                until = candidate if until is None else max(until, candidate)
-        return until
 
-    def allowed(self) -> bool:
-        return self.blocked_until() is None
+class CallBudget(_RollingLedger):
+    """Counts non-search API attempts over a rolling hour, persisted at path (RATE-6).
 
-    def record(self) -> None:
-        """Log one search attempt and save. A save failure is logged, never raised."""
-        now = self._now()
-        self._unsaved.append(now)
-        keep = [t for t in self._read() + self._unsaved if t > now - DAY_S]
-        try:
-            _write_json_atomic(self._path, {"timestamps": keep})
-        except OSError as e:
-            logging.warning(f"Could not save search budget ledger {self._path}: {e}")
-            return
-        self._unsaved = []
+    Same ledger format and rolling-hour rule as the search budget, with no adaptive halving.
+    SPOTIFY_CALL_HOURLY_CAP sets the ceiling, clamped to CALL_HOURLY_MAX; 0 or a bad value means the default.
+    """
+
+    KEEP_S = HOUR_S
+    LABEL = "call budget ledger"
+
+    def __init__(self, path: str, now=time.time):
+        super().__init__(path, now)
+        self._ceiling = _cap_from_env("SPOTIFY_CALL_HOURLY_CAP", CALL_HOURLY_CAP, CALL_HOURLY_MAX)
+
+    def _windows(self) -> list[tuple[int, int]]:
+        return [(self._ceiling, HOUR_S)]
