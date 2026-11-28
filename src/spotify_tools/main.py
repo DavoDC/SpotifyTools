@@ -16,7 +16,7 @@ from datetime import datetime
 from spotify_tools.config import load_config, validate_config, CONFIG_PATH
 from spotify_tools.xml_parser import parse_library
 from spotify_tools.history_store import HistoryStore
-from spotify_tools.lockfile import LockFile
+from spotify_tools import run_lock
 from spotify_tools.log_filter import SafeLogFilter
 from spotify_tools.reconciler import reconcile, MAX_SEARCH_ATTEMPTS
 from spotify_tools.report_generator import generate_report
@@ -603,6 +603,23 @@ def main():
         print(f"  Mode: SIMULATION")
     print(f"{'='*60}")
 
+    # A real run takes the single-run lock before anything else: no client, no history reset,
+    # and no status write while another run is live. A simulation makes no API call, so it skips the lock.
+    if not simulate and not run_lock.acquire(LOCK_PATH):
+        print(f"\n  A SpotifyTools run is already active (lock: {LOCK_PATH}).")
+        print("  No Spotify call was made and the status file was left alone.")
+        logging.error(f"Refused to start: run lock {LOCK_PATH} is held by a live run")
+        _pause(prompt)
+        return
+    try:
+        _sync(config, simulate, reset_exhausted, prompt, status_file)
+    finally:
+        if not simulate:
+            run_lock.release(LOCK_PATH)
+
+
+def _sync(config: dict, simulate: bool, reset_exhausted: bool, prompt: bool, status_file: str | None):
+    """The sync itself, run only once main() holds the run lock (or is simulating)."""
     if simulate:
         from spotify_tools.spotify_simulator import SimulatedSpotifyClient
         fixture_path = os.path.join(REPO_ROOT, "tests", "fixtures", "golden_spotify_responses.json")
@@ -629,25 +646,16 @@ def main():
         else:
             print("\n  No exhausted tracks to reset.")
 
-    try:
-        with LockFile(LOCK_PATH):
-            run_pipeline(
-                client=client,
-                config=config,
-                history_store=history_store,
-                history_path=HISTORY_PATH,
-                report_dir=REPORT_DIR,
-                search_delay=SEARCH_DELAY_S if not simulate else 0,
-                interactive=prompt,
-                status_path=status_file,
-            )
-    except RuntimeError as e:
-        if "Another instance" in str(e):
-            print(f"\nERROR: {e}")
-            logging.error(str(e))
-            _pause(prompt)
-        else:
-            raise
+    run_pipeline(
+        client=client,
+        config=config,
+        history_store=history_store,
+        history_path=HISTORY_PATH,
+        report_dir=REPORT_DIR,
+        search_delay=SEARCH_DELAY_S if not simulate else 0,
+        interactive=prompt,
+        status_path=status_file,
+    )
 
 
 if __name__ == "__main__":

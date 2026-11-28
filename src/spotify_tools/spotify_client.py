@@ -16,7 +16,9 @@ from spotipy.oauth2 import SpotifyOAuth
 from spotify_tools.spotify_interface import SpotifyInterface, AddResult, RemoveResult
 from spotify_tools.matcher import clean_title, clean_artist, score_match
 from spotify_tools.paths import REPO_ROOT
-from spotify_tools.search_budget import SearchBudget, SearchBudgetExhausted, SEARCH_LEDGER_PATH
+from spotify_tools.search_budget import (
+    SearchBudget, SearchBudgetExhausted, SEARCH_LEDGER_PATH, CAP_STATE_PATH,
+)
 
 SCOPES = (
     "playlist-modify-public playlist-modify-private playlist-read-private "
@@ -95,7 +97,7 @@ class RateLimitAbort(RuntimeError):
 def _budget() -> SearchBudget:
     global _search_budget
     if _search_budget is None:
-        _search_budget = SearchBudget(SEARCH_LEDGER_PATH)
+        _search_budget = SearchBudget(SEARCH_LEDGER_PATH, cap_state_path=CAP_STATE_PATH)
     return _search_budget
 
 
@@ -175,6 +177,8 @@ def _retry_call(sp, method_name: str, *args, **kwargs):
                     logging.error(f"Rate limit abort on {method_name}: Retry-After={header!r}, {_consecutive_429} 429s in a row")
                     reason = (f"Spotify rate limit: Retry-After={header if header is not None else 'not sent'}, "
                               f"{_consecutive_429} 429s in a row. Stopped to avoid extending the block.")
+                    if _last_block_event() != "block":  # a probe abort during an ongoing block does not halve again
+                        _budget().on_block()
                     _ledger_append("block", reason=reason)
                     raise RateLimitAbort(reason) from e
                 wait = min(retry_after + 1, MAX_RETRY_AFTER_S)

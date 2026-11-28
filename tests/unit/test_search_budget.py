@@ -187,16 +187,16 @@ def test_env_override_lowers_the_hourly_cap(tmp_path, clock, monkeypatch):
     assert not b.allowed()
 
 
-def test_zero_means_unlimited(tmp_path, clock, monkeypatch):
-    monkeypatch.setattr(search_budget, "HOURLY_CAP", 2)
-    monkeypatch.setattr(search_budget, "DAILY_CAP", 2)
+def test_zero_is_no_longer_unlimited_it_uses_the_default_ceiling(tmp_path, clock, monkeypatch, caplog):
+    # The unlimited mode was removed: 0 is rejected with a warning and the default ceiling applies.
     monkeypatch.setenv("SPOTIFY_HOURLY_CAP", "0")
     monkeypatch.setenv("SPOTIFY_DAILY_CAP", "0")
-    b = SearchBudget(str(tmp_path / "s.json"), now=clock)
-    for _ in range(5):  # past both defaults (patched to 2): 0 must mean no cap at all
+    with caplog.at_level(logging.WARNING):
+        b = SearchBudget(str(tmp_path / "s.json"), now=clock)
+    for _ in range(HOURLY_CAP):
         b.record()
-    assert b.allowed()
-    assert b.blocked_until() is None
+    assert not b.allowed()
+    assert b.blocked_until() == pytest.approx(clock.t + 3600)
 
 
 @pytest.mark.parametrize("raw", ["lots", "-5", ""])
