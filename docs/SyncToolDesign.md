@@ -121,7 +121,7 @@ Both issues below were fixed; see the "Resolved" section of CLAUDE.md. They are 
 
 **Timeline (all history of this block).**
 - 2026-11-27 21:40: full run starts. About 22:18: block at track 650 of 2663, then about 126 429s over 23 min (the old code retried).
-- 2026-11-28 02:26: the GUI's auto-sync starts a run after its 4 h pause. First search 429, no `Retry-After` header, abort after 5 429s (1.7 min).
+- 2026-11-28 02:26: the calling app's auto-sync starts a run after its 4 h pause. First search 429, no `Retry-After` header, abort after 5 429s (1.7 min).
 - 2026-11-28 06:41: second auto-sync attempt, same result. Auto-sync backs off 4 h then 8 h.
 - By 13:30 the block had lasted 14 h or more. Spotify never sends `Retry-After` for it, so the length is unknown. Open question (backlog): whether it covers all calls or search only.
 
@@ -134,9 +134,9 @@ Both issues below were fixed; see the "Resolved" section of CLAUDE.md. They are 
 - Cold start (2026-11-28): a run with no successful call yet aborts after 2 consecutive 429s (`ABORT_CONSECUTIVE_429_COLD`), so probing a block costs 2 requests, not 5.
 - Bounded runs (2026-11-28): a run searches at most `MAX_SEARCHES_PER_RUN` (300, env `SPOTIFY_MAX_SEARCHES`, 0 = no cap) tracks and ends `done`; history resumes the rest. The first block came after 650 continuous searches, so no single burst now gets near that.
 - Pace (2026-11-28): `main.SEARCH_DELAY_S` is 2.0 s (was 0.5, about 1.4 s per search in practice, about 3 s now). Slower only; never faster.
-- AudioManagerGUI pauses Run sync for 4 hours after a rate-limited run (`COOLDOWN_S` in `spotify_sync.py`). Spotify gives no figure; 4 h is a judgement.
+- The calling app pauses Run sync for 4 hours after a rate-limited run (`COOLDOWN_S` in `spotify_sync.py`). Spotify gives no figure; 4 h is a judgement.
 - The pause is the later of that 4 h and auto-sync's own next retry time (`next_ok_at`), so Sync now cannot probe a block that auto-sync is deliberately waiting out.
-- Recovery in the GUI's auto-sync: failure waits are 4 h doubling to 12 h (a probe costs 2 requests, so a short cap finds the unblock soon); a failed run that still advanced history does not double the wait; a clean chunk is followed by another after 30 min while tracks remain unsearched, and by 6 h once caught up. So when the block lifts the catch-up finishes in a few hours of small bursts.
+- Recovery in the calling app's auto-sync: failure waits are 4 h doubling to 12 h (a probe costs 2 requests, so a short cap finds the unblock soon); a failed run that still advanced history does not double the wait; a clean chunk is followed by another after 30 min while tracks remain unsearched, and by 6 h once caught up. So when the block lifts the catch-up finishes in a few hours of small bursts.
 - If the first searches 429 again, the circuit breaker stops it within seconds instead of 23 minutes.
 
 **Not built yet (backlog).** Jitter on the pace; caching NONE results (about 21% of searches are NONE and each costs a second fallback search); a single probe search before a full run.
