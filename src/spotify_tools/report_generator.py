@@ -3,6 +3,8 @@
 import os
 from datetime import datetime
 
+from spotify_tools.reconciler import MAX_SEARCH_ATTEMPTS
+
 ADDED = "added"
 UNMATCHED = "unmatched"
 
@@ -53,7 +55,7 @@ def generate_report(report_dir: str,
         f"| Library total | {total_tracks} |",
         f"| Matched (in playlist) | {total_matched} |",
         f"| Unmatched (will retry) | {len(all_unmatched)} |",
-        f"| Exhausted (gave up after 5 attempts) | {len(all_exhausted)} |",
+        f"| Exhausted (gave up after {MAX_SEARCH_ATTEMPTS} attempts) | {len(all_exhausted)} |",
         f"| Low confidence (not added, review below) | {len(low_confidence)} |",
         f"| Custom (skipped by design) | {total_custom} |",
         f"",
@@ -104,7 +106,7 @@ def generate_report(report_dir: str,
             f"",
             f"## Exhausted Tracks ({len(all_exhausted)})",
             f"",
-            f"These were searched 5+ times and never found. They won't be retried.",
+            f"These were searched {MAX_SEARCH_ATTEMPTS}+ times and never found. They won't be retried.",
             f"To retry, edit history.json and reset their `search_attempts` to 0.",
             f"",
         ]
