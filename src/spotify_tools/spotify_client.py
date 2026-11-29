@@ -351,6 +351,11 @@ class RealSpotifyClient(SpotifyInterface):
                 _retry_call(self._sp, "_post", f"playlists/{plid}/items", payload={"uris": batch})
                 succeeded.extend(batch)
                 logging.info(f"Added batch of {len(batch)} tracks")
+            except (RateLimitAbort, SearchBudgetExhausted) as e:
+                # A block or used-up budget: stop sending, mark this and every later batch failed (retried next run).
+                failed.extend(uris[i:])
+                logging.error(f"Add stopped, {len(uris) - i} tracks left for next run: {e}")
+                break
             except Exception as e:
                 failed.extend(batch)
                 logging.error(f"Failed to add batch of {len(batch)} tracks: {e}")

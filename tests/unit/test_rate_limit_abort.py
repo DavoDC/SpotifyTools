@@ -67,3 +67,28 @@ def test_playlist_pagination_hits_the_block_guard_and_stops_the_run(monkeypatch)
     with pytest.raises(sc.RateLimitAbort):
         client.get_playlist_uris("pl")
     assert client._sp.next_calls == 1
+
+
+class _PostSp:
+    """Every playlist write is rate limited with a long Retry-After."""
+
+    def __init__(self):
+        self.posts = 0
+
+    def _get_id(self, kind, value):
+        return value
+
+    def _post(self, *a, **k):
+        self.posts += 1
+        raise spotipy.exceptions.SpotifyException(429, -1, "limited", headers={"Retry-After": "68167"})
+
+
+def test_add_tracks_stops_after_a_block_and_marks_the_rest_failed(monkeypatch):
+    """A block on the first add batch must not send the later batches; all tracks come back failed for next run."""
+    monkeypatch.setattr(sc, "_call_budget", lambda: type("B", (), {"allowed": lambda s: True, "record": lambda s: None})())
+    client = sc.RealSpotifyClient.__new__(sc.RealSpotifyClient)
+    client._sp = _PostSp()
+    uris = [f"spotify:track:{n}" for n in range(sc.BATCH_SIZE * 3)]
+    result = client.add_tracks("pl", uris)
+    assert client._sp.posts == 1
+    assert result.failed == uris and result.succeeded == []
