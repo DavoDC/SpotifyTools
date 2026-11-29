@@ -121,7 +121,7 @@ Both issues below were fixed; see the "Resolved" section of CLAUDE.md. They are 
 **Timeline (all history of this block).**
 - 2026-11-27 21:40: full run starts. 21:57:35: first 429 after 701 searches (run log line 9178), then 126 429s until 22:21 (the old code retried). An earlier version of this doc said 22:18 and 650 searches; the log says otherwise.
 - 2026-11-28 06:42:18: one search succeeded (8 h 44 m after the first 429) and the next call 429ed one second later, so the block was partial or intermittent, not cleared.
-- 2026-11-28 02:26: the calling app's auto-sync starts a run after its 4 h pause. First search 429, no `Retry-After` header, abort after 5 429s (1.7 min).
+- 2026-11-28 02:26: an automatic caller starts a run after its 4 h pause. First search 429, no `Retry-After` header, abort after 5 429s (1.7 min).
 - 2026-11-28 06:41: second auto-sync attempt, same result. Auto-sync backs off 4 h then 8 h.
 - By 13:30 the block had lasted 14 h or more. Spotify never sends `Retry-After` for it, so the length is unknown. Open question (backlog): whether it covers all calls or search only.
 
@@ -138,9 +138,9 @@ Both issues below were fixed; see the "Resolved" section of CLAUDE.md. They are 
 - Cold start (2026-11-28): a run with no successful call yet aborts after 2 consecutive 429s (`ABORT_CONSECUTIVE_429_COLD`), so probing a block costs 2 requests, not 5.
 - Bounded runs (2026-11-28): a run searches at most `MAX_SEARCHES_PER_RUN` (300, env `SPOTIFY_MAX_SEARCHES`, 0 = no cap) tracks and ends `done`; history resumes the rest. The first block came after 650 continuous searches, so no single burst now gets near that.
 - Pace (2026-11-28): `main.SEARCH_DELAY_S` is 2.0 s (was 0.5, about 1.4 s per search in practice, about 3 s now). Slower only; never faster.
-- The calling app pauses Run sync for 4 hours after a rate-limited run (`COOLDOWN_S` in `spotify_sync.py`). Spotify gives no figure; 4 h is a judgement. Measured 2026-11-29: the 2026-11-27 block lasted 20.5 to 45.9 h, so the 4 h pause only throttles probing (2 requests each); it is not the block length, and the search budget is what keeps a recovered run safe.
+- A caller should pause Run sync for 4 hours after a rate-limited run. Spotify gives no figure; 4 h is a judgement. Measured 2026-11-29: the 2026-11-27 block lasted 20.5 to 45.9 h, so the 4 h pause only throttles probing (2 requests each); it is not the block length, and the search budget is what keeps a recovered run safe.
 - The pause is the later of that 4 h and auto-sync's own next retry time (`next_ok_at`), so Sync now cannot probe a block that auto-sync is deliberately waiting out.
-- Recovery in the calling app's auto-sync: failure waits are 4 h doubling to 12 h (a probe costs 2 requests, so a short cap finds the unblock soon); a failed run that still advanced history does not double the wait; a clean chunk is followed by another after 30 min while tracks remain unsearched, and by 6 h once caught up. So when the block lifts the catch-up finishes in a few hours of small bursts.
+- Recommended recovery for an automatic caller: failure waits are 4 h doubling to 12 h (a probe costs 2 requests, so a short cap finds the unblock soon); a failed run that still advanced history does not double the wait; a clean chunk is followed by another after 30 min while tracks remain unsearched, and by 6 h once caught up. So when the block lifts the catch-up finishes in a few hours of small bursts.
 - If the first searches 429 again, the circuit breaker stops it within seconds instead of 23 minutes.
 
 **How long blocks last (research 2026-11-28).** Spotify publishes no maximum and no development-mode figure; the only rule is the rolling 30 second window. Community reports show long `Retry-After` values: about 12 to 21 hours, one of 49000 s (13.6 h), one of 68167 s (19 h), some on catalog endpoints after a few clean calls. All anecdotal. Our block sends no header at all, so the length can only be measured. Planning figure until measured: assume up to 24 h, never retry early.
