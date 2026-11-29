@@ -63,7 +63,7 @@ src/spotify_tools/
   config.py              - Config loading and validation
   diagnose.py            - Spotify auth diagnostic
   history_store.py       - Manage history.json safely (atomic writes)
-  lockfile.py            - Concurrent run protection
+  run_lock.py            - Concurrent run protection
   main.py                - CLI entrypoint + pipeline orchestration
   matcher.py             - Normalize strings + match/score tracks
   open_playlist.py       - Playlist URL helpers and opening playlist tracks locally
@@ -115,11 +115,11 @@ No other module may call Spotify directly.
 
 Each record must contain:
 
-- `track_id`
-- `search_query`
-- `match_type`
-- `spotify_track_id`
-- `timestamp`
+- `state`, `display`
+- `spotify_uri`, `spotify_id`
+- `match_confidence`
+- `search_attempts`
+- `first_seen`, `last_updated`, `source_file`
 
 The history system must:
 

@@ -139,7 +139,7 @@ Replaces the ENTIRE playlist contents with a new set of URIs.
 
 4. **First page can be empty**: `sp.playlist()` may return `items=[]` with `total > 0`. Always paginate via `"next"` URL.
 
-5. **Safety check**: If `get_playlist_track_ids()` returns 0 IDs but API reports `total > 0`, something is wrong: ABORT, do not proceed with uploads (main.py enforces this).
+5. **Safety check**: If `get_playlist_uris()` returns 0 URIs but API reports `total > 0`, something is wrong: ABORT, do not proceed with uploads (spotify_client.py raises on it).
 
 6. **OAuth scopes required**: `playlist-modify-public playlist-modify-private playlist-read-private playlist-read-collaborative`
 
