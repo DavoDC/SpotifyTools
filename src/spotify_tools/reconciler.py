@@ -45,6 +45,7 @@ def reconcile(library_tracks: list[dict],
         ReconciliationPlan with all operations needed
     """
     plan = ReconciliationPlan()
+    retries: list[dict] = []
     tracks_data = history.get("tracks", {})
 
     # Track which history URIs are accounted for by library tracks
@@ -90,12 +91,15 @@ def reconcile(library_tracks: list[dict],
                 # Mark as exhausted - will be updated by caller
                 plan.skipped_exhausted += 1
                 continue
-            # Retry search
-            plan.to_search.append(track)
+            # Retry search, but after every never-searched track (appended below): a search-capped run
+            # must not spend its budget re-asking for known misses while new tracks wait.
+            retries.append(track)
             continue
 
         # Unknown state - treat as needing search
         plan.to_search.append(track)
+
+    plan.to_search.extend(retries)
 
     # Tracks in playlist that are NOT in the desired set - should be removed.
     # "desired set" = all URIs from history-added tracks that are still in the XML library.

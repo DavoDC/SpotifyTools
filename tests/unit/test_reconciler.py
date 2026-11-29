@@ -237,3 +237,12 @@ def test_synced_playlist_produces_no_work():
 
     assert not plan.has_work
     assert plan.skipped_synced == 2
+
+
+def test_never_searched_tracks_come_before_retries():
+    """A capped run must spend its searches on new tracks first; retries of known misses go last (2026-11-29: 306 retries, 3 hits, 2,077 new tracks starved)."""
+    retry = _track("A", "Retry")
+    new1, new2 = _track("B", "New1"), _track("C", "New2")
+    history = _history({_key(retry): _history_entry(state="unmatched", uri=None, attempts=2)})
+    plan = reconcile([retry, new1, new2], history, set(), _key)
+    assert [t["title"] for t in plan.to_search] == ["New1", "New2", "Retry"]

@@ -43,3 +43,27 @@ def test_missing_header_is_assumed_short_but_still_counts():
     with pytest.raises(sc.RateLimitAbort):
         sc._retry_call(sp, "search")
     assert sp.calls == sc.ABORT_CONSECUTIVE_429
+
+
+class _PagedSp:
+    """A playlist with a second page whose fetch is rate limited with a long Retry-After."""
+
+    def __init__(self):
+        self.next_calls = 0
+
+    def playlist(self, *a, **k):
+        return {"items": {"total": 2, "items": [{"track": {"uri": "spotify:track:a"}}], "next": "n"}}
+
+    def next(self, page):
+        self.next_calls += 1
+        raise spotipy.exceptions.SpotifyException(429, -1, "limited", headers={"Retry-After": "68167"})
+
+
+def test_playlist_pagination_hits_the_block_guard_and_stops_the_run(monkeypatch):
+    """A 429 while paging a playlist must abort the run (shared guard), not silently end the page walk."""
+    monkeypatch.setattr(sc, "_call_budget", lambda: type("B", (), {"allowed": lambda s: True, "record": lambda s: None})())
+    client = sc.RealSpotifyClient.__new__(sc.RealSpotifyClient)
+    client._sp = _PagedSp()
+    with pytest.raises(sc.RateLimitAbort):
+        client.get_playlist_uris("pl")
+    assert client._sp.next_calls == 1
