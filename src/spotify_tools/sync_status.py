@@ -21,9 +21,9 @@ read_status returns {"state": "never"} when the file is missing and
 
 import json
 import os
-import tempfile
 from datetime import datetime
 
+from spotify_tools.atomic_io import atomic_write_json
 from spotify_tools.paths import REPO_ROOT
 
 DEFAULT_STATUS_PATH = os.path.join(REPO_ROOT, "data", "sync_status.json")
@@ -60,7 +60,7 @@ def write_status(path: str, **fields) -> dict:
     now = datetime.now().isoformat(timespec="seconds")
     data["started_at"] = fields.get("started_at") or now
     data["updated_at"] = now
-    _atomic_write_json(path, data)
+    atomic_write_json(path, data, indent=2)
     return data
 
 
@@ -78,17 +78,3 @@ def read_status(path: str) -> dict:
     return data
 
 
-def _atomic_write_json(path: str, data: dict) -> None:
-    directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(dir=directory, prefix=".sync_status.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, ensure_ascii=False, indent=2)
-        os.replace(temp_path, path)
-    except BaseException:
-        try:
-            os.remove(temp_path)
-        except OSError:
-            pass
-        raise

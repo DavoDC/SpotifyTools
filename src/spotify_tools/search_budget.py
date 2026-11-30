@@ -29,9 +29,9 @@ import json
 import logging
 import math
 import os
-import tempfile
 import time
 
+from spotify_tools.atomic_io import atomic_write_json
 from spotify_tools.paths import REPO_ROOT
 
 HOURLY_CAP = 150   # default hourly ceiling
@@ -122,22 +122,6 @@ def _read_cap_state(path: str) -> dict | None:
     return {"hourly": hourly, "daily": daily, "changed_at": float(changed_at)}
 
 
-def _write_json_atomic(path: str, payload: dict) -> None:
-    directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(dir=directory, prefix=".tmp_", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh)
-        os.replace(temp_path, path)
-    except BaseException:
-        try:
-            os.remove(temp_path)
-        except OSError:
-            pass
-        raise
-
-
 class _RollingLedger:
     """Attempt timestamps in one JSON ledger, with the rolling-window check every budget shares.
 
@@ -192,7 +176,7 @@ class _RollingLedger:
         self._unsaved.append(now)
         keep = [t for t in self._read() + self._unsaved if t > now - self.KEEP_S]
         try:
-            _write_json_atomic(self._path, {"timestamps": keep})
+            atomic_write_json(self._path, {"timestamps": keep})
         except OSError as e:
             logging.warning(f"Could not save {self.LABEL} {self._path}: {e}")
             return
@@ -235,7 +219,7 @@ class SearchBudget(_RollingLedger):
                  "daily": max(DAILY_FLOOR, daily // 2),
                  "changed_at": now}
         try:
-            _write_json_atomic(self._cap_state_path, state)
+            atomic_write_json(self._cap_state_path, state)
         except OSError as e:
             logging.warning(f"Could not save search cap state {self._cap_state_path}: {e}")
 

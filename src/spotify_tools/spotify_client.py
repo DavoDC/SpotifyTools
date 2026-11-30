@@ -296,6 +296,28 @@ class RealSpotifyClient(SpotifyInterface):
 
         return scored
 
+    def _iter_playlist_pages(self, page, label):
+        """Yield page, then each following page via 'next', until the walk ends.
+
+        A RateLimitAbort or SearchBudgetExhausted propagates. Any other error ends the walk
+        and logs a warning built from label ({page} is the 1-based page that failed to
+        advance), or stays silent when label is None.
+        """
+        page_num = 0
+        while page:
+            page_num += 1
+            yield page
+            if not page.get("next"):
+                return
+            try:
+                page = _retry_call(self._sp, "next", page)
+            except (RateLimitAbort, SearchBudgetExhausted):
+                raise  # a block or a used-up budget must stop the run, not just end this page walk
+            except Exception as e:
+                if label is not None:
+                    logging.warning(f"{label.format(page=page_num)}: {e}")
+                return
+
     def get_playlist_uris(self, playlist_id: str) -> set[str]:
         playlist = _retry_call(self._sp, "playlist", playlist_id)
 
@@ -308,24 +330,12 @@ class RealSpotifyClient(SpotifyInterface):
         logging.info(f"Playlist API: total={api_total}")
 
         uris = set()
-        page_num = 0
-        while page:
-            page_num += 1
+        for page in self._iter_playlist_pages(page, "Pagination stopped at page {page}"):
             items = page.get("items") or []
             for item in items:
                 track = _get_track_obj(item) if item else None
                 if track and track.get("uri"):
                     uris.add(track["uri"])
-            if page.get("next"):
-                try:
-                    page = _retry_call(self._sp, "next", page)
-                except (RateLimitAbort, SearchBudgetExhausted):
-                    raise  # a block or a used-up budget must stop the run, not just end this page walk
-                except Exception as e:
-                    logging.warning(f"Pagination stopped at page {page_num}: {e}")
-                    break
-            else:
-                break
 
         logging.info(f"Read {len(uris)} unique track URIs (API reported total={api_total})")
 
@@ -389,7 +399,7 @@ class RealSpotifyClient(SpotifyInterface):
         seen: set[str] = set()
         dupes: dict[str, int] = {}
 
-        while page:
+        for page in self._iter_playlist_pages(page, None):
             for item in (page.get("items") or []):
                 track = _get_track_obj(item) if item else None
                 if track and track.get("uri"):
@@ -398,15 +408,6 @@ class RealSpotifyClient(SpotifyInterface):
                         dupes[uri] = dupes.get(uri, 0) + 1
                     else:
                         seen.add(uri)
-            if page.get("next"):
-                try:
-                    page = _retry_call(self._sp, "next", page)
-                except (RateLimitAbort, SearchBudgetExhausted):
-                    raise  # a block or a used-up budget must stop the run, not just end this page walk
-                except Exception:
-                    break
-            else:
-                break
 
         return dupes
 
@@ -472,7 +473,7 @@ class RealSpotifyClient(SpotifyInterface):
             return []
 
         tracks = []
-        while page:
+        for page in self._iter_playlist_pages(page, "Playlist pagination stopped"):
             for item in (page.get("items") or []):
                 track = _get_track_obj(item) if item else None
                 if not track or not track.get("id"):
@@ -481,16 +482,6 @@ class RealSpotifyClient(SpotifyInterface):
                 artist = " & ".join(a["name"] for a in artists) if artists else "Unknown"
                 title = track.get("name", "Unknown")
                 tracks.append((artist, title))
-            if page.get("next"):
-                try:
-                    page = _retry_call(self._sp, "next", page)
-                except (RateLimitAbort, SearchBudgetExhausted):
-                    raise  # a block or a used-up budget must stop the run, not just end this page walk
-                except Exception as e:
-                    logging.warning(f"Playlist pagination stopped: {e}")
-                    break
-            else:
-                break
 
         logging.info(f"Read {len(tracks)} tracks from playlist {playlist_id}")
         return tracks
@@ -514,22 +505,12 @@ class RealSpotifyClient(SpotifyInterface):
             return []
 
         tracks = []
-        while page:
+        for page in self._iter_playlist_pages(page, "Playlist pagination stopped"):
             for item in (page.get("items") or []):
                 track = _get_track_obj(item) if item else None
                 if not track or not track.get("id"):
                     continue
                 tracks.append(_detail_row(track))
-            if page.get("next"):
-                try:
-                    page = _retry_call(self._sp, "next", page)
-                except (RateLimitAbort, SearchBudgetExhausted):
-                    raise  # a block or a used-up budget must stop the run, not just end this page walk
-                except Exception as e:
-                    logging.warning(f"Playlist pagination stopped: {e}")
-                    break
-            else:
-                break
 
         logging.info(f"Read {len(tracks)} detailed tracks from playlist {playlist_id}")
         return tracks
