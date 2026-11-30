@@ -30,7 +30,7 @@ CACHE_PATH = os.path.join(REPO_ROOT, "data", ".cache")
 MAX_RETRY = 5
 BATCH_SIZE = 100
 LIKED_BATCH_SIZE = 50  # Spotify's /me/tracks endpoints cap at 50 per call
-SEARCH_DELAY_S = 0.5       # delay between searches to avoid 429s
+QUERY_PAUSE_S = 0.5       # extra pause after each query inside the client; the per-track pace is main.SEARCH_DELAY_S
 MAX_RETRY_AFTER_S = 30     # cap on Retry-After sleep (don't trust huge values)
 
 
@@ -254,7 +254,7 @@ class RealSpotifyClient(SpotifyInterface):
         items = results.get("tracks", {}).get("items", [])
         logging.debug(f"[SEARCH] strict: {len(items)} results")
 
-        time.sleep(SEARCH_DELAY_S)
+        time.sleep(QUERY_PAUSE_S)
         used_fallback = False
         if not items:
             # Broad fallback
@@ -264,7 +264,7 @@ class RealSpotifyClient(SpotifyInterface):
             items = results.get("tracks", {}).get("items", [])
             used_fallback = True
             logging.debug(f"[SEARCH] fallback: {len(items)} results")
-            time.sleep(SEARCH_DELAY_S)
+            time.sleep(QUERY_PAUSE_S)
 
         if not items:
             logging.debug(f"[SEARCH] ZERO results for {label} (tried strict + fallback)")

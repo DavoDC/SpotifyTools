@@ -95,7 +95,7 @@ scripts/run.bat
 ## Resolved (kept for history - do not re-open without new evidence)
 
 Both fixed; code confirmed 2026-09-04 (`matcher.py` calls `unicodedata.normalize`, `spotify_client.py` caps 429 retry sleep).
-- **429 Rate Limit Hang (2026-03-28):** urllib3 retried 429 with unbounded sleep. Fixed: 429 removed from forcelist, retry sleep capped at 30s (`MAX_RETRY_AFTER_S` in `spotify_client.py`), `SEARCH_DELAY_S` raised to 0.5.
+- **429 Rate Limit Hang (2026-03-28):** urllib3 retried 429 with unbounded sleep. Fixed: 429 removed from forcelist, retry sleep capped at 30s (`MAX_RETRY_AFTER_S` in `spotify_client.py`), `QUERY_PAUSE_S` (then named `SEARCH_DELAY_S`) raised to 0.5.
 - **429 block (2026-11-27):** 126 429s over 23 min at track 650 of 2663. Now `_retry_call` raises `RateLimitAbort` on a Retry-After over 120 s or 5 consecutive 429s, and `main.py` stops the search stage and saves history. Block lasted 20.5 to 45.9 h (first clean search 2026-11-29 19:48); do not raise the search caps to catch up faster. Design: `docs/SyncToolDesign.md`, "Rate-limit design".
 - **Unicode Matching:** `normalise()` didn't strip diacritics, so accented names could mismatch. Fixed: `matcher.py`'s `normalise()` runs `unicodedata.normalize('NFKD', s)` then strips combining characters.
 

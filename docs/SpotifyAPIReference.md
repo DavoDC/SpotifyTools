@@ -143,6 +143,6 @@ Replaces the ENTIRE playlist contents with a new set of URIs.
 
 6. **OAuth scopes required**: `playlist-modify-public playlist-modify-private playlist-read-private playlist-read-collaborative user-library-read user-library-modify` (the last two for Liked Songs)
 
-7. **Rate limiting**: 429 → respect `Retry-After` header. The limit is a rolling 30 second window; a long `Retry-After` (minutes to hours) is a block, so stop instead of retrying (see `SyncToolDesign.md`, "Rate-limit design"). Inter-search delay is `main.SEARCH_DELAY_S` (2.0 s), plus a 0.5 s pause inside the client after each query (`spotify_client.SEARCH_DELAY_S`). Run logs show every block came after about 700 searches whatever the pace, so a rolling search budget (150 an hour, 400 a day) sits below it. After the recovery upload, wait 15 s before searching.
+7. **Rate limiting**: 429 → respect `Retry-After` header. The limit is a rolling 30 second window; a long `Retry-After` (minutes to hours) is a block, so stop instead of retrying (see `SyncToolDesign.md`, "Rate-limit design"). Inter-search delay is `main.SEARCH_DELAY_S` (2.0 s), plus a 0.5 s pause inside the client after each query (`spotify_client.QUERY_PAUSE_S`). Run logs show every block came after about 700 searches whatever the pace, so a rolling search budget (150 an hour, 400 a day) sits below it. After the recovery upload, wait 15 s before searching.
 
 8. **spotipy internal methods used**: `sp._post()`, `sp._delete()`, `sp._get_id()`; spotipy's built-in playlist methods use deprecated endpoints.
