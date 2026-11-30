@@ -30,6 +30,10 @@ src/spotify_tools/
   acquire.py           - Liked Songs -> playlist orchestration (library use)
   open_playlist.py     - Playlist helpers (ID parsing, search links, track listing)
   diagnose.py          - Auth diagnostic
+  run_lock.py          - Single-run lock (data/run.lock)
+  search_budget.py     - Rolling search and call budgets, cap state, block ledger
+  sync_status.py       - Atomic sync progress file
+  log_filter.py        - Hides bearer tokens in run logs
 ```
 
 ### Pipeline (4 stages)

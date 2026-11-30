@@ -8,7 +8,7 @@ Python gateway to Spotify, built to be reused by other projects (the same idea a
 
 All Spotify logic lives here: authentication, a rate-limit-safe API client, track search and match scoring, playlist read and write, Liked Songs handling, and an offline simulator for tests. Your own app imports it and never talks to Spotify directly.
 
-Spotify can block an app for many hours after a search burst, so the client protects itself: a rolling search budget (150 an hour, 400 a day, kept in `data/search_ledger.json`; each block halves both caps and they ramp back up 25 percent per clean day; env `SPOTIFY_HOURLY_CAP` and `SPOTIFY_DAILY_CAP` set the ceilings, capped at 300 and 1200, and there is no unlimited mode), one run at a time (`data/run.lock`), a stop after 2 or 5 refused calls, a 300 search cap per run, and a block ledger (`data/block_ledger.jsonl`) that records when a block starts and ends.
+Spotify can block an app for many hours after a search burst, so the client protects itself: a rolling search budget (150 an hour, 400 a day, kept in `data/search_ledger.json`; each block halves both caps and they ramp back up 25 percent per clean day; env `SPOTIFY_HOURLY_CAP` and `SPOTIFY_DAILY_CAP` set the ceilings, capped at 300 and 1200, and there is no unlimited mode), one run at a time (`data/run.lock`), a stop after 2 refused calls before any success or 5 once warm (or at once on a Retry-After over 120 s), a separate call budget for every non-search request (400 an hour, `data/call_ledger.json`, env `SPOTIFY_CALL_HOURLY_CAP` capped at 800), a 300 search cap per run, and a block ledger (`data/block_ledger.jsonl`) that records when a block starts and ends.
 
 It also ships one ready-made tool: a CLI that syncs an offline music library (an AudioMirror-style XML library export) to a Spotify playlist.
 
@@ -39,6 +39,7 @@ Stable public surface (import only these, never underscore names):
 | `spotify_tools.build_client(config=None)` | Authenticated Spotify client |
 | `spotify_tools.spotify_simulator.SimulatedSpotifyClient` | Offline stand-in for tests |
 | `spotify_tools.matcher.clean_artist / clean_title / normalise` | Name cleanup used for matching |
+| `spotify_tools.matcher.score_match(track, result)` | Match confidence label (EXACT/HIGH/LOW/NONE) for a library track against a Spotify result |
 | `spotify_tools.matcher.primary_artist / title_key / content_key` | First artist, normalised title and the stable `artist:title` persistence key used for matching |
 | `spotify_tools.acquire.move_liked_to_playlist` | Move Liked Songs into a playlist |
 | `spotify_tools.open_playlist.extract_playlist_id` | Playlist URL helper |
@@ -63,6 +64,8 @@ Clone it next to your project and put `src/` on `sys.path` (or set `SPOTIFY_TOOL
 5. LOW confidence matches are saved for manual review (not added)
 6. Saves decision history - re-runs only process new/changed tracks
 7. Removes tracks from playlist if they're deleted from your library
+
+Before step 2 it removes duplicate entries from the playlist.
 
 The tool is **deterministic and idempotent** - running it multiple times always converges to the same playlist state.
 
@@ -147,13 +150,17 @@ SpotifyTools/
 │       ├── history_store.py    # Safe JSON persistence
 │       ├── reconciler.py       # Deterministic sync algorithm
 │       ├── report_generator.py # Markdown reports
-│       └── run_lock.py         # Single-run lock (data/run.lock)
+│       ├── run_lock.py         # Single-run lock (data/run.lock)
+│       ├── search_budget.py    # Rolling search and call budgets, block ledger
+│       ├── sync_status.py      # Atomic sync progress file
+│       └── log_filter.py       # Hides bearer tokens in run logs
 ├── tests/
 │   ├── unit/                   # Unit tests
 │   ├── golden/                 # End-to-end golden path tests
 │   └── fixtures/               # Test data
 ├── scripts/
-│   └── run.bat / run.sh        # Launchers
+│   ├── run.bat / run.sh        # Launchers
+│   └── open_playlist.bat       # Opens a playlist helper
 ├── docs/
 │   ├── SpotifyAPIReference.md             # Spotify Web API notes
 │   ├── SyncToolDesign.md                 # Sync tool design
@@ -162,6 +169,12 @@ SpotifyTools/
 │   └── DevContext.md                       # Implementation invariants
 └── data/                       # Gitignored runtime data
     ├── history.json            # Decision history
+    ├── search_ledger.json      # Rolling search budget
+    ├── call_ledger.json        # Rolling call budget
+    ├── cap_state.json          # Adaptive cap state
+    ├── block_ledger.jsonl      # Block start and end lines
+    ├── sync_status.json        # Live sync progress
+    ├── run.lock                # Single-run lock
     ├── logs/                   # Run logs
     └── reports/                # Match reports
 ```

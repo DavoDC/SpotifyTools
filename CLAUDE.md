@@ -47,6 +47,7 @@ src/spotify_tools/
   reconciler.py          - Deterministic sync algorithm
   report_generator.py    - Markdown reports
   run_lock.py            - Concurrent run protection
+  search_budget.py       - Rolling search budget (150/h, 400/day), call budget (400/h, SPOTIFY_CALL_HOURLY_CAP), cap state, block ledger
   sync_status.py         - Atomic JSON progress file for a sync run (write_status / read_status)
   log_filter.py          - SafeLogFilter on every run-log handler: hides bearer tokens, cuts lines over 600 chars
 config/
@@ -100,4 +101,4 @@ Both fixed; code confirmed 2026-09-04 (`matcher.py` calls `unicodedata.normalize
 
 ## Claude instructions
 
-Stable public surface for consumers: `spotify_tools.API_VERSION` (int, bump on breaking change), `spotify_tools.build_client(config=None)` (wraps `RealSpotifyClient`, `None` loads the default config). Plus the already-public `config.CONFIG_PATH`, `config.load_config`, `matcher.clean_artist/clean_title/normalise/primary_artist/title_key/content_key`, `open_playlist.extract_playlist_id`, `open_playlist.build_search_url(artist, title)`, `open_playlist.track_url(spotify_id)`, `history_store.lookup(history, artist, title)`, `acquire.move_liked_to_playlist`, `spotify_simulator.SimulatedSpotifyClient`, `sync_status.write_status`, `sync_status.read_status`, `sync_status.DEFAULT_STATUS_PATH`. Consumers must import only these, never underscore names.
+Stable public surface for consumers: `spotify_tools.API_VERSION` (int, bump on breaking change), `spotify_tools.build_client(config=None)` (wraps `RealSpotifyClient`, `None` loads the default config). Plus the already-public `config.CONFIG_PATH`, `config.load_config`, `matcher.clean_artist/clean_title/normalise/score_match/primary_artist/title_key/content_key`, `open_playlist.extract_playlist_id`, `open_playlist.build_search_url(artist, title)`, `open_playlist.track_url(spotify_id)`, `history_store.lookup(history, artist, title)`, `acquire.move_liked_to_playlist`, `spotify_simulator.SimulatedSpotifyClient`, `sync_status.write_status`, `sync_status.read_status`, `sync_status.DEFAULT_STATUS_PATH`. Consumers must import only these, never underscore names.

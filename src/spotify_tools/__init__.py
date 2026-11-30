@@ -1,7 +1,7 @@
 """SpotifyTools public surface.
 
 Consumers must import only: API_VERSION, build_client, and the public names
-in config (CONFIG_PATH, load_config), matcher, open_playlist
+in config (CONFIG_PATH, load_config), matcher (incl. score_match), open_playlist
 (extract_playlist_id, build_search_url, track_url), history_store (lookup),
 acquire, spotify_simulator, and sync_status (write_status, read_status,
 DEFAULT_STATUS_PATH).

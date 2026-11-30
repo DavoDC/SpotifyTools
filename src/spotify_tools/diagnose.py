@@ -1,7 +1,7 @@
 """
 Spotify auth diagnostic. Runs on every launch via run.sh (silent mode).
-Interactive: python scripts/diagnose.py
-Silent (log only): python scripts/diagnose.py --silent
+Interactive: python -m spotify_tools.diagnose
+Silent (log only): python -m spotify_tools.diagnose --silent
 """
 import json
 import os

@@ -74,6 +74,9 @@ src/spotify_tools/
   spotify_interface.py   - ABC for swappable API clients
   spotify_simulator.py   - Deterministic mock for testing
   xml_parser.py          - Parse AudioMirror-style XML library exports
+  search_budget.py       - Rolling search and call budgets, cap state, block ledger
+  sync_status.py         - Atomic sync progress file
+  log_filter.py          - Hides bearer tokens in run logs
 ```
 
 No module should perform unrelated tasks.
