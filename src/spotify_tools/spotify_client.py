@@ -332,11 +332,14 @@ class RealSpotifyClient(SpotifyInterface):
         uris = set()
         unplayable = 0
         no_track = 0
+        extra = 0
         for page in self._iter_playlist_pages(page, "Pagination stopped at page {page}"):
             items = page.get("items") or []
             for item in items:
                 track = _get_track_obj(item) if item else None
                 if track and track.get("uri"):
+                    if track["uri"] in uris:
+                        extra += 1
                     uris.add(track["uri"])
                     if track.get("is_playable") is False:
                         unplayable += 1
@@ -344,8 +347,11 @@ class RealSpotifyClient(SpotifyInterface):
                     no_track += 1
 
         logging.info(f"Read {len(uris)} unique track URIs (API reported total={api_total})")
-        if unplayable or no_track:
-            logging.info(f"Playlist holds {unplayable} unplayable (greyed out) and {no_track} without a track")
+        items_seen = len(uris) + extra + no_track
+        logging.info(
+            f"Playlist breakdown: {items_seen} items, {len(uris)} unique tracks, {extra} extra copies, "
+            f"{unplayable} unplayable, {no_track} without a track (API total={api_total})"
+        )
 
         if len(uris) == 0 and api_total not in (0, "?", "0"):
             raise RuntimeError(

@@ -378,6 +378,19 @@ def test_real_client_get_playlist_uris_logs_unplayable_and_empty_items(caplog):
     assert "1 unplayable" in caplog.text and "1 without a track" in caplog.text
 
 
+def test_real_client_get_playlist_uris_always_logs_the_full_breakdown(caplog):
+    """One line per read, even when nothing is odd, so the playlist size can always be reconciled."""
+    import logging
+    client = _mock_real_client()
+    page = playlist_page(["id1", "id1", "id2"])
+    client._sp.playlist.return_value = {"items": page}
+
+    with caplog.at_level(logging.INFO):
+        client.get_playlist_uris("playlist123")
+
+    assert "Playlist breakdown: 3 items, 2 unique tracks, 1 extra copies, 0 unplayable, 0 without a track" in caplog.text
+
+
 def test_real_client_get_playlist_uris_old_format():
     client = _mock_real_client()
     client._sp.playlist.return_value = {"items": playlist_page_old_format(["id1"])}
