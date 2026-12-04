@@ -106,12 +106,6 @@ def test_simulator_add_tracks():
     assert set(client.playlist_contents) == {"spotify:track:a", "spotify:track:b"}
 
 
-def test_simulator_add_no_duplicates():
-    client = SimulatedSpotifyClient(fixture_data={"initial_playlist": ["spotify:track:a"]})
-    client.add_tracks("pl", ["spotify:track:a", "spotify:track:b"])
-    assert client.playlist_contents.count("spotify:track:a") == 1
-
-
 def test_simulator_remove_tracks():
     client = SimulatedSpotifyClient(fixture_data={"initial_playlist": ["spotify:track:a", "spotify:track:b"]})
     result = client.remove_tracks("pl", ["spotify:track:a"])
@@ -152,6 +146,19 @@ def test_simulator_find_duplicates():
     })
     dupes = client.find_duplicates("pl")
     assert dupes == {"spotify:track:a": 1}
+
+
+def test_simulator_remove_deletes_every_copy_like_spotify():
+    """Spotify's DELETE by URI removes all occurrences, so a dedup that removes a duplicated URI must re-add it."""
+    client = SimulatedSpotifyClient(fixture_data={"initial_playlist": ["spotify:track:a", "spotify:track:a", "spotify:track:b"]})
+    client.remove_tracks("pl", ["spotify:track:a"])
+    assert client._playlist == ["spotify:track:b"]
+
+
+def test_simulator_add_allows_a_second_copy_like_spotify():
+    client = SimulatedSpotifyClient(fixture_data={"initial_playlist": ["spotify:track:a"]})
+    client.add_tracks("pl", ["spotify:track:a"])
+    assert client._playlist == ["spotify:track:a", "spotify:track:a"]
 
 
 def test_simulator_current_user():

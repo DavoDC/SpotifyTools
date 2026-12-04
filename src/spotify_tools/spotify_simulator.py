@@ -123,9 +123,7 @@ class SimulatedSpotifyClient(SpotifyInterface):
         if not uris:
             return AddResult()
 
-        for uri in uris:
-            if uri not in self._playlist:
-                self._playlist.append(uri)
+        self._playlist.extend(uris)  # real Spotify allows a second copy of a URI
 
         self.operations.append({"type": "add", "uris": list(uris), "count": len(uris)})
         logging.info(f"[SIM] add_tracks({len(uris)} URIs)")
@@ -138,7 +136,8 @@ class SimulatedSpotifyClient(SpotifyInterface):
         removed = 0
         for uri in uris:
             if uri in self._playlist:
-                self._playlist.remove(uri)
+                # real Spotify's DELETE by URI removes every copy, not one
+                self._playlist = [u for u in self._playlist if u != uri]
                 removed += 1
 
         self.operations.append({"type": "remove", "uris": list(uris), "count": removed})
