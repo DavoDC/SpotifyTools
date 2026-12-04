@@ -731,3 +731,13 @@ def test_simulator_track_details_override_still_gets_extended_keys():
     assert set(row) == DETAIL_KEYS
     assert row["title"] == "Lose Yourself"
     assert row["url"] == "https://open.spotify.com/track/aaa"
+
+
+def test_simulator_uses_the_assigned_history_key():
+    """BL-53: a version with its own key (assign_keys) matches fixtures by that key, not the plain artist|title."""
+    fixture = {"error_scenarios": {"A|Song|A; B": "timeout"}}
+    client = SimulatedSpotifyClient(fixture_data=fixture)
+    track = {"primary_artist": "A", "title": "Song", "key": "A|Song|A; B"}
+    with pytest.raises(RuntimeError, match="Simulated timeout"):
+        client.search_track(track)
+    assert client.search_track({"primary_artist": "A", "title": "Song"}) == []

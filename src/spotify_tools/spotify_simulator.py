@@ -93,7 +93,7 @@ class SimulatedSpotifyClient(SpotifyInterface):
         return {"display_name": "Test User", "id": "testuser123"}
 
     def search_track(self, track: dict) -> list[dict]:
-        key = f"{track['primary_artist']}|{track['title']}"
+        key = track.get("key") or f"{track['primary_artist']}|{track['title']}"  # same rule as main.track_key
 
         # Check for error simulation
         errors = self._fixture.get("error_scenarios", {})
