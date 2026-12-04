@@ -118,7 +118,39 @@ def _status_summary(result: dict) -> dict:
 
 
 def track_key(track: dict) -> str:
-    return f"{track['primary_artist']}|{track['title']}"
+    return track.get("key") or f"{track['primary_artist']}|{track['title']}"
+
+
+def assign_keys(tracks: list[dict]) -> None:
+    """Give library files that share an 'Artist|Title' key their own keys (a remix is not the original).
+
+    Within a shared key the version with the fewest artists, then the lowest artists text and album, keeps the
+    plain key so existing history stays valid; every other version gets `key|all artists`, plus `@ album` when
+    the artists match too. Files identical in artists and album stay on one key (true duplicates). The result
+    does not depend on library order.
+    """
+    groups: dict[str, list[dict]] = {}
+    for t in tracks:
+        groups.setdefault(f"{t['primary_artist']}|{t['title']}", []).append(t)
+    for base, group in groups.items():
+        versions: dict[tuple, list[dict]] = {}
+        for t in group:
+            artists = t.get("all_artists") or [t["primary_artist"]]
+            versions.setdefault((tuple(artists), t.get("album") or ""), []).append(t)
+        if len(versions) < 2:
+            continue
+        ordered = sorted(versions, key=lambda v: (len(v[0]), "; ".join(v[0]), v[1]))
+        same_artists = {}
+        for artists, _ in ordered:
+            same_artists[artists] = same_artists.get(artists, 0) + 1
+        for n, (artists, album) in enumerate(ordered):
+            if n == 0:
+                continue
+            key = f"{base}|{'; '.join(artists)}"
+            if same_artists[artists] > 1:
+                key += f" @ {album}"
+            for t in versions[(artists, album)]:
+                t["key"] = key
 
 
 def setup_logging(log_dir: str = LOG_DIR):
@@ -229,6 +261,7 @@ def _run_pipeline(client: SpotifyInterface,
         print(f"  ERROR: No tracks found at {config['audiomirror_path']}")
         return status.fail("no tracks found")
 
+    assign_keys(tracks)
     logging.info(f"  Found {len(tracks)} tracks in library")
     print(f"  Found {len(tracks)} tracks in library")
 

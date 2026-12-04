@@ -4,7 +4,7 @@ Tests for extracted modules (config, report_generator) are in their own files.
 """
 import importlib
 import os
-from spotify_tools.main import track_key, ADDED, UNMATCHED, SAVE_INTERVAL, FLUSH_INTERVAL
+from spotify_tools.main import track_key, assign_keys, ADDED, UNMATCHED, SAVE_INTERVAL, FLUSH_INTERVAL
 
 
 # ── module sanity ─────────────────────────────────────────────────────────────
@@ -32,6 +32,48 @@ def test_main_constants_defined():
 def test_track_key_format():
     track = {"primary_artist": "Eminem", "title": "Lose Yourself"}
     assert track_key(track) == "Eminem|Lose Yourself"
+
+def _t(artists, title, album="Album", src="a.xml"):
+    return {"primary_artist": artists[0], "all_artists": artists, "title": title, "album": album, "source_file": src}
+
+
+def test_assign_keys_leaves_unique_tracks_alone():
+    tracks = [_t(["A"], "One"), _t(["B"], "Two")]
+    assign_keys(tracks)
+    assert [track_key(t) for t in tracks] == ["A|One", "B|Two"]
+
+
+def test_assign_keys_separates_versions_with_different_artists():
+    """BL-50: 'Charli XCX - 360' and the Robyn / Yung Lean remix are two songs, so two keys; the plainer one keeps the old key."""
+    remix = _t(["Charli XCX", "Robyn", "Yung Lean"], "360", "Brat remix", "remix.xml")
+    original = _t(["Charli XCX"], "360", "BRAT", "orig.xml")
+    assign_keys([remix, original])
+    assert track_key(original) == "Charli XCX|360"
+    assert track_key(remix) == "Charli XCX|360|Charli XCX; Robyn; Yung Lean"
+
+
+def test_assign_keys_is_independent_of_library_order():
+    a = _t(["Twista", "CeeLo"], "Hope", "Kamikaze", "a.xml")
+    b = _t(["Twista", "Faith Evans"], "Hope", "OST", "b.xml")
+    one, two = [dict(a), dict(b)], [dict(b), dict(a)]
+    assign_keys(one)
+    assign_keys(two)
+    assert {t["source_file"]: track_key(t) for t in one} == {t["source_file"]: track_key(t) for t in two}
+    assert len({track_key(t) for t in one}) == 2
+
+
+def test_assign_keys_uses_the_album_when_the_artists_match():
+    x = _t(["A"], "Song", "Album 1", "1.xml")
+    y = _t(["A"], "Song", "Album 2", "2.xml")
+    assign_keys([x, y])
+    assert track_key(x) != track_key(y)
+
+
+def test_assign_keys_keeps_true_duplicates_on_one_key():
+    x, y = _t(["A"], "Song", "Same", "1.xml"), _t(["A"], "Song", "Same", "2.xml")
+    assign_keys([x, y])
+    assert track_key(x) == track_key(y) == "A|Song"
+
 
 def test_track_key_special_chars():
     track = {"primary_artist": "Beyoncé", "title": "Love On Top"}
