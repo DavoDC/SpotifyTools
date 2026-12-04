@@ -361,6 +361,23 @@ def test_real_client_get_playlist_uris_pagination():
     assert uris == {"spotify:track:id1", "spotify:track:id2"}
 
 
+def test_real_client_get_playlist_uris_logs_unplayable_and_empty_items(caplog):
+    """Spotify keeps greyed-out (unplayable) and removed tracks in a playlist; the run log must count them
+    so a gap between the playlist size and the synced count is explained."""
+    import logging
+    client = _mock_real_client()
+    page = playlist_page(["id1", "id2"])
+    page["items"][1]["item"]["is_playable"] = False
+    page["items"].append({"item": None})
+    client._sp.playlist.return_value = {"items": page}
+
+    with caplog.at_level(logging.INFO):
+        uris = client.get_playlist_uris("playlist123")
+
+    assert uris == {"spotify:track:id1", "spotify:track:id2"}
+    assert "1 unplayable" in caplog.text and "1 without a track" in caplog.text
+
+
 def test_real_client_get_playlist_uris_old_format():
     client = _mock_real_client()
     client._sp.playlist.return_value = {"items": playlist_page_old_format(["id1"])}
