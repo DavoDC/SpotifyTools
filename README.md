@@ -67,6 +67,8 @@ Clone it next to your project and put `src/` on `sys.path` (or set `SPOTIFY_TOOL
 
 Before step 2 it removes duplicate entries from the playlist.
 
+Spotify can grey out a track that is still in the playlist (region or licensing); that track is unplayable, but Spotify still counts it in the playlist total. The run log's `Playlist breakdown` line reports items, unique tracks, extra copies and unplayable tracks separately, so the playlist total and the number of tracks the kit tracks can differ by the unplayable count.
+
 The tool is **deterministic and idempotent** - running it multiple times always converges to the same playlist state.
 
 ---
