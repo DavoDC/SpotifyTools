@@ -83,7 +83,8 @@ def test_search_cap_stops_at_three_saves_history_and_ends_done(tmp_path, monkeyp
             status_path=status_path,
         )
 
-    assert result["searched"] == 10  # the plan had 10 to search; the cap cut it short
+    assert result["queued"] == 10  # the plan had 10 to search; the cap cut it short
+    assert result["searched"] == 3  # only the searches actually sent
     assert sum(1 for op in client.operations if op["type"] == "search") == 3
     assert "Search cap reached (3), resuming next run" in caplog.text
 

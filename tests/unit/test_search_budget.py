@@ -533,7 +533,8 @@ def test_budget_exhaustion_in_search_ends_done_with_resume_note(tmp_path, caplog
         )
 
     assert client.search_calls == 3  # the third search raised and the stage stopped there
-    assert result["searched"] == 10
+    assert result["queued"] == 10
+    assert result["searched"] == 2  # the third was refused before it was sent
     assert "Search budget used up, resuming later" in caplog.text
     with open(history_path, "r", encoding="utf-8") as fh:
         assert len(json.load(fh)["tracks"]) == 2

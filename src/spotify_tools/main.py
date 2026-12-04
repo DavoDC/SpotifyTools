@@ -290,7 +290,7 @@ def _run_pipeline(client: SpotifyInterface,
         result = {
             "library_total": len(tracks),
             "synced": plan.skipped_synced,
-            "searched": 0, "added": 0, "unmatched": 0,
+            "queued": 0, "searched": 0, "added": 0, "unmatched": 0,
             "recovered": 0, "removed": 0, "errors": 0,
         }
         status.finish(_status_summary(result))
@@ -367,6 +367,7 @@ def _run_pipeline(client: SpotifyInterface,
                 if interactive:
                     print(f"\n  {BUDGET_NOTE}")
                 budget_note = BUDGET_NOTE
+                searches_done -= 1  # refused before it was sent, so it is not a search
                 break  # like the search cap: not an error, history is saved and the run finishes as done
             except Exception as e:
                 logging.warning(f"Search failed for {label}: {e}")
@@ -544,7 +545,8 @@ def _run_pipeline(client: SpotifyInterface,
     result = {
         "library_total": len(tracks),
         "synced": plan.skipped_synced,
-        "searched": n,
+        "queued": n,  # the plan size: the denominator of the progress bar
+        "searched": searches_done,  # searches actually sent this run
         "added": added_count,
         "unmatched": unmatched_count,
         "recovered": len(recovered_list),

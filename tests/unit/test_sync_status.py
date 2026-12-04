@@ -205,7 +205,7 @@ def test_pipeline_reports_search_progress_every_ten(tmp_path):
     with patch("spotify_tools.main.write_status", side_effect=spy):
         result = _run(tmp_path, status_path)
 
-    searched = result["searched"]
+    searched = result["queued"]
     progress = [c for c in calls if c.get("stage") == "search"
                 and c.get("state") == "running" and c.get("done", 0) > 0]
     assert progress, "no search progress written"
