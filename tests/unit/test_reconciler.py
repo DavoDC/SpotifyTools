@@ -32,6 +32,21 @@ def _history(entries: dict):
 
 # ── Basic scenarios ──────────────────────────────────────────────────────────
 
+def test_two_library_files_sharing_a_key_recover_the_uri_once():
+    """Two library versions with one key (a remix with the same primary artist and title) must not queue
+    the same URI twice: adding it twice made a playlist duplicate that the next run's dedup deleted, forever."""
+    tracks = [_track("Charli XCX", "360"), _track("Charli XCX", "360")]
+    hist = _history({"Charli XCX|360": _history_entry(uri="spotify:track:four")})
+    plan = reconcile(tracks, hist, set(), _key)
+    assert [r["uri"] for r in plan.to_recover] == ["spotify:track:four"]
+
+
+def test_two_library_files_sharing_a_key_both_count_as_synced():
+    tracks = [_track("Charli XCX", "360"), _track("Charli XCX", "360")]
+    hist = _history({"Charli XCX|360": _history_entry(uri="spotify:track:four")})
+    plan = reconcile(tracks, hist, {"spotify:track:four"}, _key)
+    assert plan.skipped_synced == 2 and not plan.to_recover
+
 def test_empty_library_empty_playlist():
     plan = reconcile([], _history({}), set(), _key)
     assert not plan.has_work

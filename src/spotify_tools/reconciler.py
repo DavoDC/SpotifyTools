@@ -76,6 +76,8 @@ def reconcile(library_tracks: list[dict],
 
             if uri in playlist_uris:
                 plan.skipped_synced += 1
+            elif any(r["uri"] == uri for r in plan.to_recover):
+                pass  # a second library file with the same key: one add only, a double add is a playlist duplicate
             else:
                 # In history but missing from playlist - recovery
                 plan.to_recover.append({
