@@ -8,7 +8,7 @@ Python gateway to Spotify, built to be reused by other projects (the same idea a
 
 All Spotify logic lives here: authentication, a rate-limit-safe API client, track search and match scoring, playlist read and write, Liked Songs handling, and an offline simulator for tests. Your own app imports it and never talks to Spotify directly.
 
-Spotify can block an app for many hours after a search burst, so the client protects itself: a rolling search budget (150 an hour, 400 a day, kept in `data/search_ledger.json`; each block halves both caps and they ramp back up 25 percent per clean day; env `SPOTIFY_HOURLY_CAP` and `SPOTIFY_DAILY_CAP` set the ceilings, capped at 300 and 1200, and there is no unlimited mode), one run at a time (`data/run.lock`), a stop after 2 refused calls before any success or 5 once warm (or at once on a Retry-After over 120 s), a separate call budget for every non-search request (400 an hour, `data/call_ledger.json`, env `SPOTIFY_CALL_HOURLY_CAP` capped at 800), a 300 search cap per run, and a block ledger (`data/block_ledger.jsonl`) that records when a block starts and ends.
+Spotify can block an app for many hours after a search burst, so the client protects itself: a rolling search budget (150 an hour, 400 a day, kept in `data/search_ledger.json`; each block halves both caps, never below 20 an hour and 80 a day, and they ramp back up 25 percent for each full day since the block; env `SPOTIFY_HOURLY_CAP` and `SPOTIFY_DAILY_CAP` set the ceilings, capped at 300 and 1200, and there is no unlimited mode), one run at a time (`data/run.lock`), a stop after 2 refused calls before any success or 5 once warm (or at once on a Retry-After over 120 s), a separate call budget for every non-search request (400 an hour, `data/call_ledger.json`, env `SPOTIFY_CALL_HOURLY_CAP` capped at 800), a 300 search cap per run, and a block ledger (`data/block_ledger.jsonl`) that records when a block starts and ends.
 
 It also ships one ready-made tool: a CLI that syncs an offline music library (an AudioMirror-style XML library export) to a Spotify playlist.
 
@@ -191,6 +191,8 @@ SpotifyTools/
 | `unmatched` | No match found - retried on re-run |
 | `exhausted` | Failed 5+ times - no longer retried |
 | `custom` | Manually marked as not on Spotify - always skipped |
+
+Each entry is keyed `primary artist|title`. When the library holds two different versions of one song (different artist lists, or the same artists on different albums), the plainest version keeps that key and the others add their full artist list (and the album when the artists match), so each version gets its own Spotify track.
 
 ---
 
