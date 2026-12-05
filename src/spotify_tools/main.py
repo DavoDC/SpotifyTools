@@ -139,6 +139,8 @@ def assign_keys(tracks: list[dict]) -> None:
             versions.setdefault((tuple(artists), t.get("album") or ""), []).append(t)
         if len(versions) < 2:
             continue
+        for t in group:
+            t["versioned"] = True  # every version, the plain-key one too: search keeps each on its own Spotify track
         ordered = sorted(versions, key=lambda v: (len(v[0]), "; ".join(v[0]), v[1]))
         same_artists = {}
         for artists, _ in ordered:
@@ -151,6 +153,50 @@ def assign_keys(tracks: list[dict]) -> None:
                 key += f" @ {album}"
             for t in versions[(artists, album)]:
                 t["key"] = key
+
+
+def pick_match(matches: list[dict], owned: set[str], versioned: bool) -> dict | None:
+    """The match to use. A version of a song with several library versions skips a Spotify track another key
+    already owns; sharing one is the fallback, never the first pick. Any other track takes the best match."""
+    if not matches:
+        return None
+    if versioned:
+        for m in matches:
+            if m["confidence"] in ("exact", "high") and m["uri"] not in owned:
+                return m
+    return matches[0]
+
+
+def _uri_owners(history: dict) -> dict[str, list[str]]:
+    owners: dict[str, list[str]] = {}
+    for key, entry in history.get("tracks", {}).items():
+        if entry.get("state") == ADDED and entry.get("spotify_uri"):
+            owners.setdefault(entry["spotify_uri"], []).append(key)
+    return owners
+
+
+def shared_uri_groups(history: dict) -> list[list[str]]:
+    """Groups of history keys that hold one Spotify track (two versions, or two spellings of one song)."""
+    return [sorted(keys) for _, keys in sorted(_uri_owners(history).items()) if len(keys) > 1]
+
+
+def requeue_shared_versions(tracks: list[dict], history: dict) -> int:
+    """BL-54: reset to unmatched the versions of one song that were matched to the same Spotify track before
+    version-aware search existed, so the next search can give each its own. Once per key (history
+    "version_checked"), so a song Spotify really has one track for is not searched on every run. Returns the count."""
+    checked = set(history.get("version_checked", []))
+    versioned_keys = {track_key(t) for t in tracks if t.get("versioned")}
+    reset = 0
+    for keys in _uri_owners(history).values():
+        group = [k for k in keys if k in versioned_keys and k not in checked]
+        if len(keys) < 2 or len(group) < 2:
+            continue
+        for key in group:
+            entry = history["tracks"][key]
+            entry.update(state=UNMATCHED, spotify_uri=None, spotify_id=None, match_confidence=None)
+            reset += 1
+            logging.info(f"[VERSIONS] {key} shared a Spotify track with another version, searching again")
+    return reset
 
 
 def setup_logging(log_dir: str = LOG_DIR):
@@ -262,6 +308,8 @@ def _run_pipeline(client: SpotifyInterface,
         return status.fail("no tracks found")
 
     assign_keys(tracks)
+    if requeue_shared_versions(tracks, history):
+        history_store.save(history)  # the reset must survive a run that stops before it searches
     logging.info(f"  Found {len(tracks)} tracks in library")
     print(f"  Found {len(tracks)} tracks in library")
 
@@ -411,7 +459,17 @@ def _run_pipeline(client: SpotifyInterface,
                     time.sleep(search_delay)
                 continue
 
-            best = matches[0] if matches else None
+            versioned = bool(t.get("versioned"))
+            owned = set()
+            if versioned:
+                owned = {u for u, keys in _uri_owners(history).items() if any(k != key for k in keys)}
+                owned |= {u for u, (pk, *_rest) in pending_tracks.items() if pk != key}
+                history.setdefault("version_checked", [])
+                if key not in history["version_checked"]:
+                    history["version_checked"].append(key)  # searched version-aware once: not queued again
+            best = pick_match(matches, owned, versioned)
+            if best and versioned and best["uri"] in owned:
+                logging.warning(f"[VERSIONS] {label}: Spotify offered only a track another version already holds, sharing it")
             confidence = best["confidence"] if best else "none"
             symbol = CONF_SYMBOL.get(confidence, "?")
 
@@ -425,8 +483,9 @@ def _run_pipeline(client: SpotifyInterface,
 
             if confidence in ("exact", "high"):
                 uri = best["uri"]
-                if uri in playlist_uris:
-                    # Already confirmed in playlist - mark added immediately
+                if uri in playlist_uris or uri in pending_tracks:
+                    # Already in the playlist, or queued by another key this run (one add only: a second add of
+                    # one URI is a playlist duplicate) - mark added immediately
                     history_store.set_track(history, key,
                                             state=ADDED,
                                             display=label,
@@ -546,6 +605,9 @@ def _run_pipeline(client: SpotifyInterface,
                                     display=pl, source_file=ps)
             logging.warning(f"Pending track {pl} never confirmed, marked unmatched")
         history_store.save(history)
+
+    shared = shared_uri_groups(history)
+    logging.info(f"Keys sharing a Spotify track: {len(shared)}" + "".join(f"\n    {' = '.join(g)}" for g in shared))
 
     elapsed = int((datetime.now() - start).total_seconds())
 

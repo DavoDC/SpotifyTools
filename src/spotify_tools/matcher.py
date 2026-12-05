@@ -82,6 +82,26 @@ def content_key(artist: str, title: str) -> str:
     return f"{normalise(first)}:{normalise(clean_title(title))}"
 
 
+_CONFIDENCE_ORDER = {"exact": 0, "high": 1, "low": 2, "none": 3}
+
+
+def order_candidates(track: dict, scored: list[dict]) -> list[dict]:
+    """Best candidate first. A track with several library versions (track["versioned"], set by main.assign_keys)
+    ranks a usable (exact/high) candidate that credits exactly the file's artists above one that does not, so a
+    remix takes the remix and the original takes the original; every other track keeps the plain confidence order.
+    Candidates carry "artists", the credited names."""
+    if not track.get("versioned"):
+        return sorted(scored, key=lambda c: _CONFIDENCE_ORDER[c["confidence"]])
+    wanted = {normalise(a) for a in (track.get("all_artists") or [track["primary_artist"]])}
+
+    def rank(c: dict):
+        usable = c["confidence"] in ("exact", "high")
+        same_version = {normalise(a) for a in c.get("artists") or []} == wanted
+        return (0 if usable else 1, 0 if same_version else 1, _CONFIDENCE_ORDER[c["confidence"]])
+
+    return sorted(scored, key=rank)
+
+
 def score_match(track: dict, result: dict) -> str:
     track_artist = track["primary_artist"].lower()
     track_title = clean_title(track["title"]).lower()

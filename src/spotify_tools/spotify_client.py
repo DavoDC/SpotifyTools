@@ -14,7 +14,7 @@ import spotipy
 from spotipy.oauth2 import SpotifyOAuth
 
 from spotify_tools.spotify_interface import SpotifyInterface, AddResult, RemoveResult
-from spotify_tools.matcher import clean_title, clean_artist, score_match
+from spotify_tools.matcher import clean_title, clean_artist, score_match, order_candidates
 from spotify_tools.paths import REPO_ROOT
 from spotify_tools.search_budget import (
     CallBudget, CALL_LEDGER_PATH, SearchBudget, SearchBudgetExhausted, SEARCH_LEDGER_PATH, CAP_STATE_PATH,
@@ -269,6 +269,17 @@ class RealSpotifyClient(SpotifyInterface):
         if not items:
             logging.debug(f"[SEARCH] ZERO results for {label} (tried strict + fallback)")
 
+        if track.get("versioned"):
+            # BL-54: the query above names only the primary artist, so every version of the song looks alike.
+            # One more query with all the artists lets the remix (or the original) show up in the candidates.
+            names = track.get("all_artists") or [raw_artist]
+            query = f'{title} {" ".join(names)}'
+            logging.debug(f"[SEARCH] version query={query}")
+            results = _retry_call(self._sp, "search", q=query, type="track", limit=10)
+            seen = {item["uri"] for item in items}
+            items = items + [i for i in results.get("tracks", {}).get("items", []) if i["uri"] not in seen]
+            time.sleep(QUERY_PAUSE_S)
+
         scored = []
         for item in items:
             confidence = score_match(track, item)
@@ -282,11 +293,11 @@ class RealSpotifyClient(SpotifyInterface):
                 "album": r_album,
                 "confidence": confidence,
                 "uri": item["uri"],
+                "artists": [a["name"] for a in item.get("artists") or []],
             })
             logging.debug(f"[MATCH] {confidence.upper():>5} | {r_artist} - {r_title} ({r_album}) | uri={item['uri']}")
 
-        order = {"exact": 0, "high": 1, "low": 2, "none": 3}
-        scored.sort(key=lambda x: order[x["confidence"]])
+        scored = order_candidates(track, scored)
 
         best = scored[0] if scored else None
         if best:
