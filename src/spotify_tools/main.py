@@ -180,6 +180,22 @@ def shared_uri_groups(history: dict) -> list[list[str]]:
     return [sorted(keys) for _, keys in sorted(_uri_owners(history).items()) if len(keys) > 1]
 
 
+def playlist_check(history: dict, playlist_uris: set[str]) -> dict:
+    """Compare the history's ADDED tracks with the playlist URIs already read this run (no API calls).
+
+    Keys sharing one URI count as one distinct track. missing_keys are history keys whose URI is not in the
+    playlist; unowned_uris are playlist URIs no ADDED key holds. Both lists are sorted."""
+    owners = _uri_owners(history)
+    missing_keys = sorted(k for uri, keys in owners.items() if uri not in playlist_uris for k in keys)
+    unowned_uris = sorted(u for u in playlist_uris if u not in owners)
+    return {
+        "history_tracks": len(owners),
+        "playlist_tracks": len(playlist_uris),
+        "missing_keys": missing_keys,
+        "unowned_uris": unowned_uris,
+    }
+
+
 def requeue_shared_versions(tracks: list[dict], history: dict) -> int:
     """BL-54: reset to unmatched the versions of one song that were matched to the same Spotify track before
     version-aware search existed, so the next search can give each its own. Once per key (history
@@ -608,6 +624,13 @@ def _run_pipeline(client: SpotifyInterface,
 
     shared = shared_uri_groups(history)
     logging.info(f"Keys sharing a Spotify track: {len(shared)}" + "".join(f"\n    {' = '.join(g)}" for g in shared))
+    check = playlist_check(history, playlist_uris)
+    logging.info(f"Playlist check: history owns {check['history_tracks']} distinct tracks, playlist has {check['playlist_tracks']}, "
+                 f"{len(check['missing_keys'])} history keys not in playlist, {len(check['unowned_uris'])} playlist tracks no key owns")
+    for key in check["missing_keys"][:10]:
+        logging.info(f"    history key not in playlist: {key}")
+    for uri in check["unowned_uris"][:10]:
+        logging.info(f"    playlist track no key owns: {uri}")
 
     elapsed = int((datetime.now() - start).total_seconds())
 
