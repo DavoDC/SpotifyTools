@@ -489,13 +489,23 @@ class _CallBudgetOutClient(SimulatedSpotifyClient):
         raise SearchBudgetExhausted("Call budget used up (hourly cap); no request was sent.")
 
 
-class _WriteBudgetOutClient(SimulatedSpotifyClient):
-    """Simulated client whose playlist writes raise SearchBudgetExhausted (call budget spent, RATE-9)."""
+class _AddBudgetOutClient(SimulatedSpotifyClient):
+    """Simulated client whose add_tracks raises SearchBudgetExhausted (call budget spent, RATE-9)."""
+
+    refused = False
 
     def add_tracks(self, playlist_id, uris):
+        self.refused = True
         raise SearchBudgetExhausted("Call budget used up (hourly cap); no request was sent.")
 
+
+class _RemoveBudgetOutClient(SimulatedSpotifyClient):
+    """Simulated client whose remove_tracks raises SearchBudgetExhausted (call budget spent, RATE-9)."""
+
+    refused = False
+
     def remove_tracks(self, playlist_id, uris):
+        self.refused = True
         raise SearchBudgetExhausted("Call budget used up (hourly cap); no request was sent.")
 
 
@@ -529,8 +539,9 @@ def test_call_budget_exhaustion_during_add_ends_done_with_resume_note(tmp_path):
     status_path = str(tmp_path / "status.json")
     history_path = str(tmp_path / "history.json")
 
+    client = _AddBudgetOutClient(fixture_data=fixture)
     result = run_pipeline(
-        client=_WriteBudgetOutClient(fixture_data=fixture),
+        client=client,
         config=_golden_config(),
         history_store=HistoryStore(history_path),
         history_path=history_path,
@@ -540,6 +551,7 @@ def test_call_budget_exhaustion_during_add_ends_done_with_resume_note(tmp_path):
         status_path=status_path,
     )
 
+    assert client.refused, "the write under test was never reached"
     assert result["note"] == BUDGET_NOTE
     status = read_status(status_path)
     assert status["state"] == "done"
@@ -555,8 +567,9 @@ def test_call_budget_exhaustion_during_remove_ends_done(tmp_path):
     status_path = str(tmp_path / "status.json")
     history_path = str(tmp_path / "history.json")
 
+    client = _RemoveBudgetOutClient(fixture_data=fixture)
     result = run_pipeline(
-        client=_WriteBudgetOutClient(fixture_data=fixture),
+        client=client,
         config=_golden_config(),
         history_store=HistoryStore(history_path),
         history_path=history_path,
@@ -566,6 +579,7 @@ def test_call_budget_exhaustion_during_remove_ends_done(tmp_path):
         status_path=status_path,
     )
 
+    assert client.refused, "the write under test was never reached"
     assert result["note"] == BUDGET_NOTE
     status = read_status(status_path)
     assert status["state"] == "done"
