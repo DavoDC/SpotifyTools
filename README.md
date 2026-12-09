@@ -10,7 +10,7 @@ All Spotify logic lives here: authentication, a rate-limit-safe API client, trac
 
 Spotify can block an app for many hours after a search burst, so the client protects itself: a rolling search budget (150 an hour, 400 a day, kept in `data/search_ledger.json`; each block halves both caps, never below 20 an hour and 80 a day, and they ramp back up 25 percent for each full day since the block; env `SPOTIFY_HOURLY_CAP` and `SPOTIFY_DAILY_CAP` set the ceilings, capped at 300 and 1200, and there is no unlimited mode), one run at a time (`data/run.lock`), a stop after 2 refused calls before any success or 5 once warm (or at once on a Retry-After over 120 s), a separate call budget for every non-search request (400 an hour, `data/call_ledger.json`, env `SPOTIFY_CALL_HOURLY_CAP` capped at 800), a 300 search cap per run, and a block ledger (`data/block_ledger.jsonl`) that records when a block starts and ends.
 
-It also ships one ready-made tool: a CLI that syncs an offline music library (an AudioMirror-style XML library export) to a Spotify playlist.
+It also ships one ready-made tool: a CLI that syncs a track list from an offline music library to a Spotify playlist (the AudioMirror-style XML library export is one supported input adapter).
 
 ## Design boundary
 
@@ -31,7 +31,7 @@ assert spotify_tools.API_VERSION == 1          # bumped on any breaking change
 client = spotify_tools.build_client()          # authenticated client, loads config/config.json
 ```
 
-Stable public surface (import only these, never underscore names):
+Stable public surface (import only these, never underscore names). The same names are the `PUBLIC_API` tuple in `src/spotify_tools/__init__.py`, the single list consumers may import:
 
 | Name | What it gives you |
 |------|-------------------|
@@ -57,7 +57,7 @@ Clone it next to your project and put `src/` on `sys.path` (or set `SPOTIFY_TOOL
 
 ## Sync tool: how it works
 
-1. Reads XML files from your offline library export (AudioMirror-style)
+1. Reads a track list (artist, title, album) from your offline library; the AudioMirror-style XML library export is one supported adapter
 2. Computes a sync plan: what to add, remove, recover, or search
 3. Searches Spotify for unmatched tracks (artist + title + album)
 4. Adds EXACT and HIGH confidence matches to your playlist automatically
@@ -100,6 +100,8 @@ Edit `config/config.json`:
   "audiomirror_path": "C:/path/to/AudioMirror/AUDIO_MIRROR"
 }
 ```
+
+**OAuth scopes requested:** `playlist-modify-public playlist-modify-private playlist-read-private playlist-read-collaborative user-library-read user-library-modify`. The four playlist scopes read and write the playlists the sync touches; `user-library-read` reads your Liked Songs and `user-library-modify` moves them into a playlist (`acquire.move_liked_to_playlist`).
 
 **To get your playlist ID:** open the playlist in Spotify → Share → Copy link → the ID is the part after `/playlist/` and before `?`
 
