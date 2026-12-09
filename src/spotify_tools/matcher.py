@@ -21,9 +21,10 @@ _TAGS_PATTERN = re.compile(
 
 def clean_title(title: str) -> str:
     """Remove feat./ft. sections and common metadata tags from a title."""
-    # Remove feat./ft. and everything after it (with or without parens)
-    title = re.sub(r'\s*[\(\[]?feat\.?\s+[^\)\]]*[\)\]]?', '', title, flags=re.IGNORECASE)
-    title = re.sub(r'\s*[\(\[]?ft\.?\s+[^\)\]]*[\)\]]?', '', title, flags=re.IGNORECASE)
+    # Remove feat./ft. and everything after it (with or without parens), as a whole word only:
+    # "Thrift Shop" and "Since I Left You" keep their "ft".
+    title = re.sub(r'\s*[\(\[]?\bfeat\.?\s+[^\)\]]*[\)\]]?', '', title, flags=re.IGNORECASE)
+    title = re.sub(r'\s*[\(\[]?\bft\.?\s+[^\)\]]*[\)\]]?', '', title, flags=re.IGNORECASE)
     # Remove common metadata tags in parentheses/brackets
     title = _TAGS_PATTERN.sub('', title)
     # Remove "with <artist>" suffixes (Spotify format)
@@ -38,9 +39,26 @@ def clean_artist(artist: str) -> str:
     those are often part of legitimate band names (Simon & Garfunkel,
     Earth Wind & Fire). The XML parser already splits multi-artist on ";".
     """
+    artist = re.sub(r'\s*\bfeat\.?\s+.*', '', artist, flags=re.IGNORECASE)
+    artist = re.sub(r'\s*\bft\.?\s+.*', '', artist, flags=re.IGNORECASE)
+    return artist.strip()
+
+
+def _legacy_clean_artist(artist: str) -> str:
+    """clean_artist as it was before the word-boundary fix (an "ft" inside a word also cut).
+    Only content_key uses it, so keys consumers already stored keep their value."""
     artist = re.sub(r'\s*feat\.?\s+.*', '', artist, flags=re.IGNORECASE)
     artist = re.sub(r'\s*ft\.?\s+.*', '', artist, flags=re.IGNORECASE)
     return artist.strip()
+
+
+def _legacy_clean_title(title: str) -> str:
+    """clean_title as it was before the word-boundary fix. Only content_key uses it (stored keys stay valid)."""
+    title = re.sub(r'\s*[\(\[]?feat\.?\s+[^\)\]]*[\)\]]?', '', title, flags=re.IGNORECASE)
+    title = re.sub(r'\s*[\(\[]?ft\.?\s+[^\)\]]*[\)\]]?', '', title, flags=re.IGNORECASE)
+    title = _TAGS_PATTERN.sub('', title)
+    title = re.sub(r'\s*[\(\[]\s*with\s+[^\)\]]+[\)\]]', '', title, flags=re.IGNORECASE)
+    return title.strip()
 
 
 def normalise(s: str) -> str:
@@ -77,9 +95,10 @@ def title_key(title: str) -> str:
 def content_key(artist: str, title: str) -> str:
     """Normalised "primary artist:title" pair, content only (no fetch-order index). Stable
     persistence key: text before the first " & ", ";" or "," of clean_artist, and clean_title,
-    each normalised. Marks and dash suffixes are deliberately not rewritten, so stored keys stay valid."""
-    first = _ARTIST_SPLIT_RE.split(clean_artist(artist))[0]
-    return f"{normalise(first)}:{normalise(clean_title(title))}"
+    each normalised. Marks and dash suffixes are deliberately not rewritten, and the cleaning is the
+    pre-word-boundary one (an in-word "ft" still cuts), so stored keys stay valid."""
+    first = _ARTIST_SPLIT_RE.split(_legacy_clean_artist(artist))[0]
+    return f"{normalise(first)}:{normalise(_legacy_clean_title(title))}"
 
 
 _CONFIDENCE_ORDER = {"exact": 0, "high": 1, "low": 2, "none": 3}
