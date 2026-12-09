@@ -1,5 +1,6 @@
 """
 Spotify auth diagnostic. Runs on every launch via run.sh (silent mode).
+Every Spotify call goes through _retry_call, so it counts against the call budget and gets 429 handling.
 Interactive: python -m spotify_tools.diagnose
 Silent (log only): python -m spotify_tools.diagnose --silent
 """
@@ -13,7 +14,7 @@ from datetime import datetime
 # is importable even when this script isn't launched from inside src/.
 SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SRC_DIR)
-from spotify_tools.spotify_client import RealSpotifyClient
+from spotify_tools.spotify_client import RealSpotifyClient, _retry_call
 from spotify_tools.paths import REPO_ROOT
 
 SILENT = "--silent" in sys.argv
@@ -72,12 +73,15 @@ def _run_diagnostics():
 
     # 1. Auth
     out("\n[1] Auth check")
-    check("current_user", lambda: sp.current_user()["display_name"] + " (" + sp.current_user()["id"] + ")")
+    def check_current_user():
+        me = _retry_call(sp, "current_user")
+        return me["display_name"] + " (" + me["id"] + ")"
+    check("current_user", check_current_user)
 
     # 2. Playlist owned by user?
     out("\n[2] Playlist ownership")
     def check_ownership():
-        playlists = sp.current_user_playlists(limit=50)
+        playlists = _retry_call(sp, "current_user_playlists", limit=50)
         found = next((p for p in playlists["items"] if p["id"] == playlist_id), None)
         if not found:
             raise Exception(f"Playlist {playlist_id} not found in your playlists")
@@ -87,7 +91,7 @@ def _run_diagnostics():
     # 3. Playlist metadata
     out("\n[3] Playlist metadata (GET /playlists/{id})")
     def check_metadata():
-        p = sp.playlist(playlist_id)
+        p = _retry_call(sp, "playlist", playlist_id)
         keys = list(p.keys())
         track_key = "items" if "items" in p else ("tracks" if "tracks" in p else "MISSING")
         return f"name='{p.get('name')}' public={p.get('public')} track_key='{track_key}' top_level_keys={keys}"
@@ -96,7 +100,7 @@ def _run_diagnostics():
     # 4. Read tracks via sp.playlist()
     out("\n[4] Read tracks via sp.playlist() (app method)")
     def check_read_tracks():
-        p = sp.playlist(playlist_id)
+        p = _retry_call(sp, "playlist", playlist_id)
         results = p.get("items") or p.get("tracks")
         if results is None:
             raise Exception(f"No items/tracks key found. Keys: {list(p.keys())}")
@@ -114,8 +118,8 @@ def _run_diagnostics():
     out("\n[5] Add endpoint check (GET playlist only, not writing)")
     def check_add_endpoint():
         # Just verify the playlist object is writable by checking owner matches auth user
-        p = sp.playlist(playlist_id, fields="owner")
-        current = sp.current_user()["id"]
+        p = _retry_call(sp, "playlist", playlist_id, fields="owner")
+        current = _retry_call(sp, "current_user")["id"]
         owner = p["owner"]["id"]
         if owner != current:
             raise Exception(f"Playlist owner ({owner}) != authenticated user ({current})")
