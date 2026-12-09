@@ -2,8 +2,7 @@
 
 **Status:** Historical research. This survey of existing Spotify import tools informed the decision to build a custom tool. The design is in `docs/SyncToolDesign.md`; the recommendation and verdicts below describe the tools as they were when surveyed, not the current design.
 
-**Use case:** Build a Spotify playlist from an offline music library exported as CSV.
-CSV format: `Artist` (semicolon-separated, e.g. `Artist A;Artist B`), `Title`, `Album`, `Year`.
+**Use case:** Build a Spotify playlist from an offline music library exported as CSV. CSV format: `Artist` (semicolon-separated, e.g. `Artist A;Artist B`), `Title`, `Album`, `Year`.
 
 ---
 
