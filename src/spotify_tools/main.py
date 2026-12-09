@@ -16,6 +16,7 @@ from datetime import datetime
 from spotify_tools.config import load_config, validate_config, CONFIG_PATH
 from spotify_tools.xml_parser import parse_library
 from spotify_tools.history_store import HistoryStore
+from spotify_tools import matcher
 from spotify_tools import run_lock
 from spotify_tools.log_filter import SafeLogFilter
 from spotify_tools.reconciler import reconcile, MAX_SEARCH_ATTEMPTS
@@ -215,6 +216,31 @@ def requeue_shared_versions(tracks: list[dict], history: dict) -> int:
     return reset
 
 
+def requeue_changed_queries(tracks: list[dict], history: dict) -> int:
+    """Reset to unmatched, with fresh attempts, the exhausted or unmatched keys whose search query the
+    word-boundary cleaning fix changed (an in-word "ft" used to cut "Thrift Shop" to "Thri"), so they are
+    searched again with the right query. Once per key (history "query_checked"). Returns the count."""
+    checked = history.setdefault("query_checked", [])
+    done = set(checked)
+    entries = history.get("tracks", {})
+    reset = 0
+    for t in tracks:
+        key = track_key(t)
+        entry = entries.get(key)
+        if entry is None or key in done or entry.get("state") not in ("exhausted", UNMATCHED):
+            continue
+        artist, title = t["primary_artist"], t["title"]
+        if (matcher.clean_artist(artist) == matcher._legacy_clean_artist(artist)
+                and matcher.clean_title(title) == matcher._legacy_clean_title(title)):
+            continue
+        entry.update(state=UNMATCHED, search_attempts=0, last_updated=datetime.now().isoformat())
+        checked.append(key)
+        done.add(key)
+        reset += 1
+        logging.info(f"[QUERY] {key} was searched with a cut query, searching again")
+    return reset
+
+
 def setup_logging(log_dir: str = LOG_DIR):
     os.makedirs(log_dir, exist_ok=True)
     log_file = os.path.join(log_dir, f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log")
@@ -324,7 +350,7 @@ def _run_pipeline(client: SpotifyInterface,
         return status.fail("no tracks found")
 
     assign_keys(tracks)
-    if requeue_shared_versions(tracks, history):
+    if requeue_shared_versions(tracks, history) + requeue_changed_queries(tracks, history):
         history_store.save(history)  # the reset must survive a run that stops before it searches
     logging.info(f"  Found {len(tracks)} tracks in library")
     print(f"  Found {len(tracks)} tracks in library")
