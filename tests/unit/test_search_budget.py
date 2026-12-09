@@ -14,7 +14,7 @@ import spotipy
 from spotify_tools import search_budget
 from spotify_tools import spotify_client as sc
 from spotify_tools.history_store import HistoryStore
-from spotify_tools.main import run_pipeline
+from spotify_tools.main import BUDGET_NOTE, run_pipeline
 from spotify_tools.paths import REPO_ROOT
 from spotify_tools.search_budget import (
     CALL_HOURLY_CAP, CALL_LEDGER_PATH, CallBudget, DAILY_CAP, HOURLY_CAP, SEARCH_LEDGER_PATH,
@@ -489,6 +489,16 @@ class _CallBudgetOutClient(SimulatedSpotifyClient):
         raise SearchBudgetExhausted("Call budget used up (hourly cap); no request was sent.")
 
 
+class _WriteBudgetOutClient(SimulatedSpotifyClient):
+    """Simulated client whose playlist writes raise SearchBudgetExhausted (call budget spent, RATE-9)."""
+
+    def add_tracks(self, playlist_id, uris):
+        raise SearchBudgetExhausted("Call budget used up (hourly cap); no request was sent.")
+
+    def remove_tracks(self, playlist_id, uris):
+        raise SearchBudgetExhausted("Call budget used up (hourly cap); no request was sent.")
+
+
 def test_call_budget_exhaustion_outside_search_ends_done_not_error(tmp_path):
     with open(GOLDEN_RESPONSES, "r", encoding="utf-8") as fh:
         fixture = json.load(fh)
@@ -510,6 +520,57 @@ def test_call_budget_exhaustion_outside_search_ends_done_not_error(tmp_path):
     assert status["state"] == "done"
     assert status["error"] is None
     assert status["summary"]["note"] == "Search budget used up, resuming later"
+
+
+def test_call_budget_exhaustion_during_add_ends_done_with_resume_note(tmp_path):
+    with open(GOLDEN_RESPONSES, "r", encoding="utf-8") as fh:
+        fixture = json.load(fh)
+    fixture["initial_playlist"] = []  # empty playlist, so the final add runs and is refused
+    status_path = str(tmp_path / "status.json")
+    history_path = str(tmp_path / "history.json")
+
+    result = run_pipeline(
+        client=_WriteBudgetOutClient(fixture_data=fixture),
+        config=_golden_config(),
+        history_store=HistoryStore(history_path),
+        history_path=history_path,
+        report_dir=str(tmp_path / "reports"),
+        search_delay=0,
+        interactive=False,
+        status_path=status_path,
+    )
+
+    assert result["note"] == BUDGET_NOTE
+    status = read_status(status_path)
+    assert status["state"] == "done"
+    assert status["error"] is None
+    assert status["summary"]["note"] == BUDGET_NOTE
+
+
+def test_call_budget_exhaustion_during_remove_ends_done(tmp_path):
+    with open(GOLDEN_RESPONSES, "r", encoding="utf-8") as fh:
+        fixture = json.load(fh)
+    # A URI no library track owns, so the plan has something to remove and remove_tracks is reached.
+    fixture["initial_playlist"] = ["spotify:track:not_in_library_budget_test"]
+    status_path = str(tmp_path / "status.json")
+    history_path = str(tmp_path / "history.json")
+
+    result = run_pipeline(
+        client=_WriteBudgetOutClient(fixture_data=fixture),
+        config=_golden_config(),
+        history_store=HistoryStore(history_path),
+        history_path=history_path,
+        report_dir=str(tmp_path / "reports"),
+        search_delay=0,
+        interactive=False,
+        status_path=status_path,
+    )
+
+    assert result["note"] == BUDGET_NOTE
+    status = read_status(status_path)
+    assert status["state"] == "done"
+    assert status["error"] is None
+    assert status["summary"]["note"] == BUDGET_NOTE
 
 
 def test_budget_exhaustion_in_search_ends_done_with_resume_note(tmp_path, caplog):
