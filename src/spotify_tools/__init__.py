@@ -21,6 +21,7 @@ PUBLIC_API = (
     "score_match",
     "primary_artist",
     "title_key",
+    "search_query",
     "content_key",
     "extract_playlist_id",
     "build_search_url",

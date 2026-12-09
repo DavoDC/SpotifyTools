@@ -92,6 +92,12 @@ def title_key(title: str) -> str:
     return normalise(clean_title(text))
 
 
+def search_query(artist: str, title: str, strict: bool = True) -> str:
+    """Spotify search string for a track: strict is the field-filtered form, else the broad fallback. Both clean the artist and title first."""
+    a, t = clean_artist(artist), clean_title(title)
+    return f'artist:"{a}" track:"{t}"' if strict else f"{a} {t}"
+
+
 def content_key(artist: str, title: str) -> str:
     """Normalised "primary artist:title" pair, content only (no fetch-order index). Stable
     persistence key: text before the first " & ", ";" or "," of clean_artist, and clean_title,

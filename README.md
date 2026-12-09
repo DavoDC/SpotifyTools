@@ -40,7 +40,7 @@ Stable public surface (import only these, never underscore names). The same name
 | `spotify_tools.spotify_simulator.SimulatedSpotifyClient` | Offline stand-in for tests |
 | `spotify_tools.matcher.clean_artist / clean_title / normalise` | Name cleanup used for matching |
 | `spotify_tools.matcher.score_match(track, result)` | Match confidence label (EXACT/HIGH/LOW/NONE) for a library track against a Spotify result |
-| `spotify_tools.matcher.primary_artist / title_key / content_key` | First artist, normalised title and the stable `artist:title` persistence key used for matching |
+| `spotify_tools.matcher.primary_artist / title_key / content_key / search_query` | First artist, normalised title and the stable `artist:title` persistence key used for matching, plus the Spotify search string (strict or broad) |
 | `spotify_tools.acquire.move_liked_to_playlist` | Move Liked Songs into a playlist |
 | `spotify_tools.open_playlist.extract_playlist_id` | Playlist URL helper |
 | `spotify_tools.open_playlist.build_search_url` | Spotify search link for "artist title" |

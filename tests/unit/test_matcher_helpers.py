@@ -11,7 +11,9 @@ import pytest
 
 import spotify_tools
 from spotify_tools import PUBLIC_API, matcher
-from spotify_tools.matcher import content_key, normalise, primary_artist, title_key
+from spotify_tools.matcher import (
+    clean_artist, clean_title, content_key, normalise, primary_artist, search_query, title_key,
+)
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NEW_HELPERS = ("primary_artist", "title_key", "content_key")
@@ -107,6 +109,23 @@ def test_public_api_names_resolve():
     modules = (spotify_tools, matcher, config, open_playlist, history_store, sync_status)
     for name in PUBLIC_API:
         assert any(hasattr(mod, name) for mod in modules), name
+
+
+def test_search_query_strict_is_field_filtered():
+    assert search_query("Daft Punk", "One More Time") == 'artist:"Daft Punk" track:"One More Time"'
+
+
+def test_search_query_strict_cleans_artist_and_title():
+    expected = f'artist:"{clean_artist("Artist feat. Other")}" track:"{clean_title("Song (Remastered 2011)")}"'
+    assert search_query("Artist feat. Other", "Song (Remastered 2011)", strict=True) == expected
+
+
+def test_search_query_broad_fallback_is_plain_text():
+    assert search_query("Daft Punk", "One More Time", strict=False) == "Daft Punk One More Time"
+
+
+def test_search_query_is_public():
+    assert "search_query" in PUBLIC_API
 
 
 @pytest.mark.parametrize("doc", ["README.md", "CLAUDE.md"])

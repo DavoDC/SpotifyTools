@@ -14,7 +14,7 @@ import spotipy
 from spotipy.oauth2 import SpotifyOAuth
 
 from spotify_tools.spotify_interface import SpotifyInterface, AddResult, RemoveResult
-from spotify_tools.matcher import clean_title, clean_artist, score_match, order_candidates
+from spotify_tools.matcher import clean_title, clean_artist, score_match, order_candidates, search_query
 from spotify_tools.paths import REPO_ROOT
 from spotify_tools.search_budget import (
     CallBudget, CALL_LEDGER_PATH, SearchBudget, SearchBudgetExhausted, SEARCH_LEDGER_PATH, CAP_STATE_PATH,
@@ -248,7 +248,7 @@ class RealSpotifyClient(SpotifyInterface):
             logging.debug(f"[SEARCH] {label} -> cleaned to: {artist} - {title}")
 
         # Strict search first
-        query = f'artist:"{artist}" track:"{title}"'
+        query = search_query(raw_artist, raw_title)
         logging.debug(f"[SEARCH] query={query}")
         results = _retry_call(self._sp, "search", q=query, type="track", limit=5)
         items = results.get("tracks", {}).get("items", [])
@@ -258,7 +258,7 @@ class RealSpotifyClient(SpotifyInterface):
         used_fallback = False
         if not items:
             # Broad fallback
-            query = f'{artist} {title}'
+            query = search_query(raw_artist, raw_title, strict=False)
             logging.debug(f"[SEARCH] fallback query={query}")
             results = _retry_call(self._sp, "search", q=query, type="track", limit=5)
             items = results.get("tracks", {}).get("items", [])
