@@ -156,8 +156,6 @@ def _retry_call(sp, method_name: str, *args, **kwargs):
     func = getattr(sp, method_name)
     is_search = method_name == "search"
     budget = _budget() if is_search else _call_budget()
-    logging.info(f"[API] -> {method_name}")
-    logging.debug(f"[API] {method_name} args={args[:1] if args else ''} kwargs_keys={list(kwargs.keys())}")
     for attempt in range(MAX_RETRY):
         if not budget.allowed():
             if is_search:
@@ -165,7 +163,7 @@ def _retry_call(sp, method_name: str, *args, **kwargs):
             raise SearchBudgetExhausted("Call budget used up (hourly cap); no request was sent.")
         try:
             result = _attempt(func, budget, *args, **kwargs)
-            logging.debug(f"[API] {method_name} succeeded (attempt {attempt + 1})")
+            logging.debug(f"[API] {method_name} ok (attempt {attempt + 1}) kwargs_keys={list(kwargs.keys())}")
             _consecutive_429 = 0
             _any_success = True
             if is_search:

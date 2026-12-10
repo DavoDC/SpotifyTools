@@ -85,6 +85,11 @@ class _StatusReporter:
         self.stage = ""
         self.done = 0
         self.total = 0
+        self._stage_t0 = None
+
+    def _end_stage(self):
+        if self.stage and self._stage_t0 is not None:
+            logging.info(f"[STAGE] {self.stage} done in {time.monotonic() - self._stage_t0:.1f}s")
 
     def _write(self, **fields):
         if not self.path:
@@ -96,7 +101,10 @@ class _StatusReporter:
             logging.warning(f"Could not write status file {self.path}: {e}")
 
     def stage_start(self, stage: str, total: int = 0):
+        self._end_stage()
         self.stage, self.done, self.total = stage, 0, total
+        self._stage_t0 = time.monotonic()
+        logging.info(f"[STAGE] {stage} start" + (f" ({total} items)" if total else ""))
         self._write(state="running", stage=stage, done=0, total=total)
 
     def progress(self, done: int, total: int):
@@ -104,10 +112,12 @@ class _StatusReporter:
         self._write(state="running", stage=self.stage, done=done, total=total)
 
     def finish(self, summary: dict):
+        self._end_stage()
         self._write(state="done", stage=self.stage, done=self.done,
                     total=self.total, summary=summary)
 
     def fail(self, error: str) -> dict:
+        self._end_stage()
         self._write(state="error", stage=self.stage, done=self.done,
                     total=self.total, error=error)
         return {"error": error}
@@ -258,6 +268,8 @@ def setup_logging(log_dir: str = LOG_DIR):
     for handler in (file_handler, stream_handler):
         handler.addFilter(SafeLogFilter())  # no bearer token on disk, no multi-KB API dumps
     logging.basicConfig(level=logging.DEBUG, handlers=[file_handler, stream_handler])
+    for noisy in ("spotipy", "urllib3"):  # their per-request DEBUG lines (request URLs, full response dumps) flooded the run log
+        logging.getLogger(noisy).setLevel(logging.INFO)
     return log_file
 
 
