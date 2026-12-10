@@ -1,5 +1,5 @@
 import pytest
-from spotify_tools.matcher import score_match, clean_title, clean_artist, normalise
+from spotify_tools.matcher import score_match, clean_title, clean_artist, normalise, _renamed_artist
 
 
 def test_clean_title_removes_feat():
@@ -237,3 +237,58 @@ def test_score_match_diacritic_title():
         "album": {"name": ""},
     }
     assert score_match(track, result) in ("exact", "high")
+
+
+# ── score_match: renamed artists with an identical title ────────────────────
+
+def test_score_match_renamed_artist_young_jeezy_put_on():
+    track = {"primary_artist": "Young Jeezy", "title": "Put On", "album": "X"}
+    result = {"artists": [{"name": "Jeezy"}], "name": "Put On", "album": {"name": "Y"}}
+    assert score_match(track, result) == "high"
+
+def test_score_match_renamed_artist_s_club_7_bring_it_all_back():
+    track = {"primary_artist": "S Club 7", "title": "Bring It All Back", "album": "X"}
+    result = {"artists": [{"name": "S Club"}], "name": "Bring It All Back", "album": {"name": "Y"}}
+    assert score_match(track, result) == "high"
+
+def test_score_match_renamed_artist_mgk_rap_devil():
+    track = {"primary_artist": "Machine Gun Kelly", "title": "RAP DEVIL", "album": "X"}
+    result = {"artists": [{"name": "mgk"}], "name": "RAP DEVIL", "album": {"name": "Y"}}
+    assert score_match(track, result) == "high"
+
+def test_score_match_renamed_artist_dram_broccoli():
+    track = {"primary_artist": "Shelley FKA DRAM", "title": "Broccoli", "album": "X"}
+    result = {"artists": [{"name": "DRAM"}], "name": "Broccoli (feat. Lil Yachty)", "album": {"name": "Y"}}
+    assert score_match(track, result) == "high"
+
+def test_score_match_renamed_artist_needs_same_title():
+    track = {"primary_artist": "Jay", "title": "Hello", "album": "X"}
+    result = {"artists": [{"name": "Jay Sean"}], "name": "Goodbye", "album": {"name": "Y"}}
+    assert score_match(track, result) == "none"
+
+def test_score_match_short_artist_word_not_renamed():
+    # "al" is under 3 letters and is not the acronym "ag" of "Al Green"
+    track = {"primary_artist": "Al", "title": "Hello", "album": "X"}
+    result = {"artists": [{"name": "Al Green"}], "name": "Hello", "album": {"name": "Y"}}
+    assert score_match(track, result) == "none"
+
+
+# ── _renamed_artist: folded names, whole words ──────────────────────────────
+
+def test_renamed_artist_acronym():
+    assert _renamed_artist("mgk", "machine gun kelly") is True
+
+def test_renamed_artist_last_word():
+    assert _renamed_artist("jeezy", "young jeezy") is True
+
+def test_renamed_artist_first_words():
+    assert _renamed_artist("s club", "s club 7") is True
+
+def test_renamed_artist_short_word_under_three_letters():
+    assert _renamed_artist("al", "al green") is False
+
+def test_renamed_artist_empty_input():
+    assert _renamed_artist("", "x") is False
+
+def test_renamed_artist_identical_names():
+    assert _renamed_artist("abc", "abc") is False

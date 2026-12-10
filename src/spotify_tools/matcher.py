@@ -144,6 +144,22 @@ def _artist_names(result: dict) -> list[str]:
     return [n for n in names if n]
 
 
+def _renamed_artist(a: str, b: str) -> bool:
+    """True when two folded artist names look like one artist under two names: the shorter one is a
+    whole-word prefix or suffix of the longer (with a 3+ letter word, "young jeezy" / "jeezy"), or a
+    single 2-5 letter word that is the acronym of the longer ("mgk" / "machine gun kelly")."""
+    a_words, b_words = a.split(), b.split()
+    if not a_words or not b_words:
+        return False
+    short, long_ = (a_words, b_words) if len(a_words) <= len(b_words) else (b_words, a_words)
+    n = len(short)
+    if any(len(w) >= 3 for w in short) and short != long_ and short in (long_[:n], long_[-n:]):
+        return True
+    if n == 1 and 2 <= len(short[0]) <= 5 and len(long_) >= 2 and short[0] == "".join(w[0] for w in long_):
+        return True
+    return False
+
+
 def _fold_artist(s: str) -> str:
     """Normalised artist name with "$" read as "s", so "Too $hort" matches "Too Short"."""
     return normalise(s.replace("$", "s"))
@@ -173,6 +189,9 @@ def score_match(track: dict, result: dict) -> str:
     norm_title_match = normalise(track_title) == normalise(result_title)
 
     if norm_artist_match and norm_title_match:
+        return "high"
+
+    if norm_title_match and any(_renamed_artist(wanted_artist, _fold_artist(n)) for n in _artist_names(result)):
         return "high"
 
     # Partial word overlap on title
