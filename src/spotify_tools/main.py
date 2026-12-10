@@ -251,14 +251,24 @@ def requeue_changed_queries(tracks: list[dict], history: dict) -> int:
     return reset
 
 
-def setup_logging(log_dir: str = LOG_DIR):
+class _FileDetailFilter(logging.Filter):
+    """Keeps INFO and above plus every [DECISION] and [MATCH] line; drops other DEBUG detail."""
+    KEEP = ("[DECISION]", "[MATCH]")
+
+    def filter(self, record):
+        return record.levelno >= logging.INFO or record.getMessage().startswith(self.KEEP)
+
+
+def setup_logging(log_dir: str = LOG_DIR, debug: bool = False):
     os.makedirs(log_dir, exist_ok=True)
     log_file = os.path.join(log_dir, f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log")
 
-    # File handler: DEBUG level - captures EVERYTHING for post-mortem
+    # File handler: DEBUG level. Keeps decisions and matches; everything with --debug.
     file_handler = logging.FileHandler(log_file, encoding="utf-8")
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+    if not debug:
+        file_handler.addFilter(_FileDetailFilter())  # drops per-search and per-API DEBUG lines
 
     # Terminal handler: INFO level - cleaner output, skip per-track search detail
     stream_handler = logging.StreamHandler()
@@ -745,7 +755,7 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-    log_file = setup_logging()
+    log_file = setup_logging(debug="--debug" in sys.argv)
     logging.info("=== SpotifyTools started ===")
 
     # Parse CLI flags

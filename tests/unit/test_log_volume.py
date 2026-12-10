@@ -36,6 +36,45 @@ def test_setup_logging_quiets_spotipy_and_urllib3(tmp_path):
             logging.getLogger(name).setLevel(level)
 
 
+def _run_logged_sample(tmp_path, **setup_kwargs):
+    # basicConfig is a no-op when root already has handlers (pytest adds its own), so the
+    # root handlers and level are cleared for the call and restored in finally.
+    root = logging.getLogger()
+    before = list(root.handlers)
+    before_level = root.level
+    root.handlers = []
+    try:
+        log_file = main.setup_logging(str(tmp_path), **setup_kwargs)
+        logging.debug("[SEARCH] query=x")
+        logging.debug("[API] search ok (attempt 1) kwargs_keys=['q']")
+        logging.debug("[DECISION] a -> HIGH queued for upload (1 pending)")
+        logging.debug("[MATCH]  HIGH | a - b (c) | uri=u")
+        logging.info("[STAGE] s start")
+    finally:
+        for handler in list(root.handlers):
+            root.removeHandler(handler)
+            handler.close()
+        root.handlers = before
+        root.setLevel(before_level)
+    with open(log_file, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def test_file_log_keeps_decisions_drops_search_detail(tmp_path):
+    text = _run_logged_sample(tmp_path)
+    assert "[DECISION]" in text
+    assert "[MATCH]" in text
+    assert "[STAGE]" in text
+    assert "[SEARCH]" not in text
+    assert "[API]" not in text
+
+
+def test_file_log_debug_flag_keeps_everything(tmp_path):
+    text = _run_logged_sample(tmp_path, debug=True)
+    assert "[SEARCH]" in text
+    assert "[API]" in text
+
+
 def test_retry_call_success_logs_exactly_one_api_line(caplog):
     caplog.set_level(logging.DEBUG)
     result = sc._retry_call(_FakeSp(), "search", q="x")

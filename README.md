@@ -123,6 +123,7 @@ python -m spotify_tools.main
 On first run, a browser window will open for Spotify login. After that, auth is cached.
 
 Use `--simulate` to run against mock data without touching the real API.
+Use `--debug` to keep every search and API line in the run log; by default it keeps stage, match and decision lines.
 
 Use `--reset-exhausted` to retry tracks that gave up after 5 failed searches (e.g. after improving search logic).
 
