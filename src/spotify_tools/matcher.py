@@ -78,11 +78,16 @@ _ARTIST_SPLIT_RE = re.compile(r"\s*&\s*|\s*;\s*|\s*,\s*")
 _DASH_SUFFIX_RE = re.compile(r"\s+-\s+([^-]+)$")
 
 
-def primary_artist(artist: str) -> str:
+def primary_artist(artist: str, fold_symbols: bool = False) -> str:
     """First artist of a multi-artist field: feat./ft. dropped, (R)/(C)/trademark marks removed,
-    then the text before " & ", ";" or ","."""
+    then the text before " & ", ";" or ",". fold_symbols=True folds the yen sign to Y and also splits on "/", for matching filename-style artist names."""
+    if fold_symbols:
+        artist = artist.replace("¥", "Y")
     name = _MARKS_RE.sub("", clean_artist(artist))
-    return _ARTIST_SPLIT_RE.split(name)[0].strip()
+    first = _ARTIST_SPLIT_RE.split(name)[0]
+    if fold_symbols:
+        first = re.split(r"\s*/\s*", first)[0]
+    return first.strip()
 
 
 def title_key(title: str) -> str:

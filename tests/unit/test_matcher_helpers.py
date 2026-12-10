@@ -78,6 +78,27 @@ def test_primary_artist(artist, expected):
     assert primary_artist(artist) == expected
 
 
+def test_primary_artist_default_keeps_yen_sign():
+    # Default (fold_symbols=False) output is unchanged from before the flag existed.
+    assert primary_artist("¥$") == "¥$"
+
+
+def test_primary_artist_fold_symbols_folds_yen_to_y():
+    assert primary_artist("¥$", fold_symbols=True) == "Y$"
+
+
+def test_primary_artist_default_keeps_slash_in_name():
+    assert primary_artist("AC/DC") == "AC/DC"
+
+
+def test_primary_artist_fold_symbols_splits_on_slash():
+    assert primary_artist("Artist A / Artist B", fold_symbols=True) == "Artist A"
+
+
+def test_primary_artist_fold_symbols_still_splits_on_ampersand():
+    assert primary_artist("Artist A & Artist B", fold_symbols=True) == "Artist A"
+
+
 @pytest.mark.parametrize("title, expected", TITLE_CASES)
 def test_title_key(title, expected):
     assert title_key(title) == expected
