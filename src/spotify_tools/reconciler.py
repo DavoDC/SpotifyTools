@@ -50,6 +50,8 @@ def reconcile(library_tracks: list[dict],
 
     # Track which history URIs are accounted for by library tracks
     desired_uris = set()
+    # Keys already queued for search: duplicate files sharing a key search once, not once per file
+    queued_keys: set[str] = set()
 
     for track in library_tracks:
         key = track_key_fn(track)
@@ -57,7 +59,9 @@ def reconcile(library_tracks: list[dict],
 
         if entry is None:
             # Brand new track - needs search
-            plan.to_search.append(track)
+            if key not in queued_keys:
+                queued_keys.add(key)
+                plan.to_search.append(track)
             continue
 
         state = entry.get("state")
@@ -95,11 +99,15 @@ def reconcile(library_tracks: list[dict],
                 continue
             # Retry search, but after every never-searched track (appended below): a search-capped run
             # must not spend its budget re-asking for known misses while new tracks wait.
-            retries.append(track)
+            if key not in queued_keys:
+                queued_keys.add(key)
+                retries.append(track)
             continue
 
         # Unknown state - treat as needing search
-        plan.to_search.append(track)
+        if key not in queued_keys:
+            queued_keys.add(key)
+            plan.to_search.append(track)
 
     plan.to_search.extend(retries)
 

@@ -261,3 +261,28 @@ def test_never_searched_tracks_come_before_retries():
     history = _history({_key(retry): _history_entry(state="unmatched", uri=None, attempts=2)})
     plan = reconcile([retry, new1, new2], history, set(), _key)
     assert [t["title"] for t in plan.to_search] == ["New1", "New2", "Retry"]
+
+
+# ── Duplicate files sharing a key: search once ───────────────────────────────
+
+def test_duplicate_key_searched_once_when_never_seen():
+    """Two library files with one key and no history entry must queue one search, not two."""
+    tracks = [_track("Charli XCX", "360"), _track("Charli XCX", "360")]
+    plan = reconcile(tracks, _history({}), set(), _key)
+    assert len(plan.to_search) == 1
+
+
+def test_duplicate_key_searched_once_when_unmatched():
+    """Two library files with one unmatched key must queue one retry per run, not two."""
+    tracks = [_track("Charli XCX", "360"), _track("Charli XCX", "360")]
+    hist = _history({"Charli XCX|360": _history_entry(state="unmatched", uri=None, attempts=1)})
+    plan = reconcile(tracks, hist, set(), _key)
+    assert len(plan.to_search) == 1
+
+
+def test_duplicate_key_searched_once_when_unknown_state():
+    """Two library files with one key in an unknown state must queue one search, not two."""
+    tracks = [_track("Charli XCX", "360"), _track("Charli XCX", "360")]
+    hist = _history({"Charli XCX|360": _history_entry(state="weird", uri=None, attempts=1)})
+    plan = reconcile(tracks, hist, set(), _key)
+    assert len(plan.to_search) == 1
