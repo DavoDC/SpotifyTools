@@ -8,7 +8,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime
+from datetime import date, datetime
 
 import spotipy
 from spotipy.oauth2 import SpotifyOAuth
@@ -33,10 +33,23 @@ LIKED_BATCH_SIZE = 50  # Spotify's /me/tracks endpoints cap at 50 per call
 QUERY_PAUSE_S = 0.5       # extra pause after each query inside the client; the per-track pace is main.SEARCH_DELAY_S
 MAX_RETRY_AFTER_S = 30     # cap on Retry-After sleep (don't trust huge values)
 SKIP_KNOWN_NONE_BROAD_ENV = "SPOTIFY_SKIP_KNOWN_NONE_BROAD"  # opt-in, default OFF
+BROAD_NONE_EXPIRY_DAYS = 30  # a recorded broad miss is retried once it is this old
 
 
 def _skip_known_none_broad() -> bool:
     return os.environ.get(SKIP_KNOWN_NONE_BROAD_ENV) == "1"
+
+
+def _broad_none_fresh(track: dict, today: date | None = None) -> bool:
+    """True only when the recorded broad miss has a parsable date under BROAD_NONE_EXPIRY_DAYS old."""
+    recorded = track.get("broad_none_date")
+    if not isinstance(recorded, str):
+        return False
+    try:
+        when = date.fromisoformat(recorded)
+    except ValueError:
+        return False
+    return ((today or date.today()) - when).days < BROAD_NONE_EXPIRY_DAYS
 
 
 def _get_track_obj(item: dict) -> dict | None:
@@ -261,7 +274,7 @@ class RealSpotifyClient(SpotifyInterface):
         if not items:
             # Broad fallback
             query = search_query(raw_artist, raw_title, strict=False)
-            if _skip_known_none_broad() and track.get("broad_none_query") == query:
+            if _skip_known_none_broad() and track.get("broad_none_query") == query and _broad_none_fresh(track):
                 logging.debug("[SEARCH] fallback skipped, same broad query found nothing before")
             else:
                 logging.debug(f"[SEARCH] fallback query={query}")
@@ -272,8 +285,10 @@ class RealSpotifyClient(SpotifyInterface):
                 time.sleep(QUERY_PAUSE_S)
                 if not items:
                     track["broad_none_query"] = query
+                    track["broad_none_date"] = date.today().isoformat()
                 else:
                     track.pop("broad_none_query", None)
+                    track.pop("broad_none_date", None)
 
         if not items:
             logging.debug(f"[SEARCH] ZERO results for {label} (tried strict + fallback)")

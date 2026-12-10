@@ -2,6 +2,8 @@
 
 Default OFF. Only SPOTIFY_SKIP_KNOWN_NONE_BROAD=1 turns the skip on. Fakes only, never a live search.
 """
+from datetime import date, timedelta
+
 from spotify_tools import spotify_client as sc
 from spotify_tools.matcher import search_query
 
@@ -46,7 +48,7 @@ def test_a_broad_none_is_recorded_and_searched_when_the_flag_is_off(monkeypatch)
 def test_a_known_none_broad_query_is_skipped_when_the_flag_is_on(monkeypatch):
     monkeypatch.setenv(FLAG, "1")
     client, queries = _client(monkeypatch, lambda n: [])
-    track = _track(broad_none_query=BROAD)
+    track = _track(broad_none_query=BROAD, broad_none_date=date.today().isoformat())
     assert client.search_track(track) == []
     assert len(queries) == 1  # strict only; the broad query is known to find nothing
 
@@ -73,3 +75,43 @@ def test_a_broad_hit_clears_the_recorded_none(monkeypatch):
     client.search_track(track)
     assert len(queries) == 2
     assert "broad_none_query" not in track
+
+
+def test_expiry_a_broad_none_older_than_30_days_is_searched_again(monkeypatch):
+    monkeypatch.setenv(FLAG, "1")
+    client, queries = _client(monkeypatch, lambda n: [])
+    old = (date.today() - timedelta(days=31)).isoformat()
+    client.search_track(_track(broad_none_query=BROAD, broad_none_date=old))
+    assert BROAD in queries
+
+
+def test_expiry_a_broad_none_within_30_days_is_still_skipped(monkeypatch):
+    monkeypatch.setenv(FLAG, "1")
+    client, queries = _client(monkeypatch, lambda n: [])
+    recent = (date.today() - timedelta(days=5)).isoformat()
+    client.search_track(_track(broad_none_query=BROAD, broad_none_date=recent))
+    assert BROAD not in queries
+    assert len(queries) == 1
+
+
+def test_expiry_a_broad_none_with_no_date_is_searched(monkeypatch):
+    monkeypatch.setenv(FLAG, "1")
+    client, queries = _client(monkeypatch, lambda n: [])
+    client.search_track(_track(broad_none_query=BROAD))
+    assert BROAD in queries
+
+
+def test_expiry_an_unparsable_or_non_string_date_is_searched(monkeypatch):
+    monkeypatch.setenv(FLAG, "1")
+    for bad in ("not-a-date", 12345):
+        client, queries = _client(monkeypatch, lambda n: [])
+        client.search_track(_track(broad_none_query=BROAD, broad_none_date=bad))
+        assert BROAD in queries, bad
+
+
+def test_expiry_a_new_broad_none_records_today_when_the_flag_is_off(monkeypatch):
+    monkeypatch.delenv(FLAG, raising=False)
+    client, queries = _client(monkeypatch, lambda n: [])
+    track = _track()
+    client.search_track(track)
+    assert track["broad_none_date"] == date.today().isoformat()

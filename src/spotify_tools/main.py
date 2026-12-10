@@ -508,6 +508,9 @@ def _run_pipeline(client: SpotifyInterface,
             known_none = history.get("tracks", {}).get(key, {}).get("broad_none_query")
             if isinstance(known_none, str) and known_none:
                 t["broad_none_query"] = known_none  # the client skips this broad query only when opted in
+                known_date = history.get("tracks", {}).get(key, {}).get("broad_none_date")
+                if isinstance(known_date, str) and known_date:
+                    t["broad_none_date"] = known_date
             try:
                 matches = client.search_track(t)
             except RateLimitAbort as e:
@@ -598,6 +601,8 @@ def _run_pipeline(client: SpotifyInterface,
                                         source_file=t.get("source_file"))
                 if "broad_none_query" in t:  # set_track rebuilds the entry, so write the field after it
                     history["tracks"][key]["broad_none_query"] = t["broad_none_query"]
+                    if "broad_none_date" in t:
+                        history["tracks"][key]["broad_none_date"] = t["broad_none_date"]
                 logging.debug(f"[DECISION] {label} -> NOT FOUND ({state}, attempt {attempts})")
                 unmatched_count += 1
 
