@@ -144,16 +144,20 @@ def _artist_names(result: dict) -> list[str]:
     return [n for n in names if n]
 
 
+_ARTICLES = {"the", "a", "an"}
+
+
 def _renamed_artist(a: str, b: str) -> bool:
     """True when two folded artist names look like one artist under two names: the shorter one is a
     whole-word prefix or suffix of the longer (with a 3+ letter word, "young jeezy" / "jeezy"), or a
-    single 2-5 letter word that is the acronym of the longer ("mgk" / "machine gun kelly")."""
+    single 2-5 letter word that is the acronym of the longer ("mgk" / "machine gun kelly").
+    Articles (the, a, an) do not count as the 3+ letter word."""
     a_words, b_words = a.split(), b.split()
     if not a_words or not b_words:
         return False
     short, long_ = (a_words, b_words) if len(a_words) <= len(b_words) else (b_words, a_words)
     n = len(short)
-    if any(len(w) >= 3 for w in short) and short != long_ and short in (long_[:n], long_[-n:]):
+    if any(len(w) >= 3 and w not in _ARTICLES for w in short) and short != long_ and short in (long_[:n], long_[-n:]):
         return True
     if n == 1 and 2 <= len(short[0]) <= 5 and len(long_) >= 2 and short[0] == "".join(w[0] for w in long_):
         return True

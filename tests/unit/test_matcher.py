@@ -289,6 +289,11 @@ def test_score_match_renamed_artist_article_not_dropped_the_who():
     result = {"artists": [{"name": "The Guess Who"}], "name": "Touch Me", "album": {"name": "Y"}}
     assert score_match(track, result) not in ("high", "exact")
 
+def test_score_match_renamed_artist_lone_the_not_weeknd():
+    track = {"primary_artist": "The", "title": "Blinding Lights", "album": "X"}
+    result = {"artists": [{"name": "The Weeknd"}], "name": "Blinding Lights", "album": {"name": "Y"}}
+    assert score_match(track, result) not in ("high", "exact")
+
 
 # ── _renamed_artist: folded names, whole words ──────────────────────────────
 
@@ -309,3 +314,6 @@ def test_renamed_artist_empty_input():
 
 def test_renamed_artist_identical_names():
     assert _renamed_artist("abc", "abc") is False
+
+def test_renamed_artist_lone_article_not_renamed():
+    assert _renamed_artist("the", "the weeknd") is False
