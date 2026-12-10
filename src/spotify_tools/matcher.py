@@ -160,6 +160,15 @@ def _renamed_artist(a: str, b: str) -> bool:
     return False
 
 
+def _word_fold(s: str) -> str:
+    """Normalise like normalise() but keep articles, so "The Who" and "The Guess Who" stay distinct."""
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = s.lower().replace("$", "s")
+    s = re.sub(r'[^\w\s]', '', s)
+    return re.sub(r'\s+', ' ', s).strip()
+
+
 def _fold_artist(s: str) -> str:
     """Normalised artist name with "$" read as "s", so "Too $hort" matches "Too Short"."""
     return normalise(s.replace("$", "s"))
@@ -191,7 +200,7 @@ def score_match(track: dict, result: dict) -> str:
     if norm_artist_match and norm_title_match:
         return "high"
 
-    if norm_title_match and any(_renamed_artist(wanted_artist, _fold_artist(n)) for n in _artist_names(result)):
+    if norm_title_match and any(_renamed_artist(_word_fold(track_artist), _word_fold(a.get("name") or "")) for a in result.get("artists") or []):
         return "high"
 
     # Partial word overlap on title

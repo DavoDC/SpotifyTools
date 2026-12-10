@@ -272,6 +272,23 @@ def test_score_match_short_artist_word_not_renamed():
     result = {"artists": [{"name": "Al Green"}], "name": "Hello", "album": {"name": "Y"}}
     assert score_match(track, result) == "none"
 
+def test_score_match_renamed_artist_bliss_n_eso_home():
+    track = {"primary_artist": "Bliss", "title": "Home", "album": "X"}
+    result = {"artists": [{"name": "Bliss n Eso"}], "name": "Home", "album": {"name": "Y"}}
+    assert score_match(track, result) == "high"
+
+def test_score_match_renamed_artist_not_from_split_primary_david():
+    # "David" is only the primary artist of "David & The Giants", not a credited name
+    track = {"primary_artist": "David Massengill", "title": "Noah", "album": "X"}
+    result = {"artists": [{"name": "David & The Giants"}], "name": "Noah", "album": {"name": "Y"}}
+    assert score_match(track, result) not in ("high", "exact")
+
+def test_score_match_renamed_artist_article_not_dropped_the_who():
+    # "The Who" must not match "The Guess Who" by dropping "the" from both names
+    track = {"primary_artist": "The Who", "title": "Touch Me", "album": "X"}
+    result = {"artists": [{"name": "The Guess Who"}], "name": "Touch Me", "album": {"name": "Y"}}
+    assert score_match(track, result) not in ("high", "exact")
+
 
 # ── _renamed_artist: folded names, whole words ──────────────────────────────
 
