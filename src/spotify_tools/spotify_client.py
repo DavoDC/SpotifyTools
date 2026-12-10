@@ -32,6 +32,11 @@ BATCH_SIZE = 100
 LIKED_BATCH_SIZE = 50  # Spotify's /me/tracks endpoints cap at 50 per call
 QUERY_PAUSE_S = 0.5       # extra pause after each query inside the client; the per-track pace is main.SEARCH_DELAY_S
 MAX_RETRY_AFTER_S = 30     # cap on Retry-After sleep (don't trust huge values)
+SKIP_KNOWN_NONE_BROAD_ENV = "SPOTIFY_SKIP_KNOWN_NONE_BROAD"  # opt-in, default OFF
+
+
+def _skip_known_none_broad() -> bool:
+    return os.environ.get(SKIP_KNOWN_NONE_BROAD_ENV) == "1"
 
 
 def _get_track_obj(item: dict) -> dict | None:
@@ -256,12 +261,19 @@ class RealSpotifyClient(SpotifyInterface):
         if not items:
             # Broad fallback
             query = search_query(raw_artist, raw_title, strict=False)
-            logging.debug(f"[SEARCH] fallback query={query}")
-            results = _retry_call(self._sp, "search", q=query, type="track", limit=5)
-            items = results.get("tracks", {}).get("items", [])
-            used_fallback = True
-            logging.debug(f"[SEARCH] fallback: {len(items)} results")
-            time.sleep(QUERY_PAUSE_S)
+            if _skip_known_none_broad() and track.get("broad_none_query") == query:
+                logging.debug("[SEARCH] fallback skipped, same broad query found nothing before")
+            else:
+                logging.debug(f"[SEARCH] fallback query={query}")
+                results = _retry_call(self._sp, "search", q=query, type="track", limit=5)
+                items = results.get("tracks", {}).get("items", [])
+                used_fallback = True
+                logging.debug(f"[SEARCH] fallback: {len(items)} results")
+                time.sleep(QUERY_PAUSE_S)
+                if not items:
+                    track["broad_none_query"] = query
+                else:
+                    track.pop("broad_none_query", None)
 
         if not items:
             logging.debug(f"[SEARCH] ZERO results for {label} (tried strict + fallback)")
