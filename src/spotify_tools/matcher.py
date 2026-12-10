@@ -132,6 +132,23 @@ def order_candidates(track: dict, scored: list[dict]) -> list[dict]:
     return sorted(scored, key=rank)
 
 
+def _artist_names(result: dict) -> list[str]:
+    """Every credited artist name of a result, each as the full name and as its primary artist
+    (so "Macklemore & Ryan Lewis" also yields "Macklemore"). Empty names are skipped."""
+    names = []
+    for a in result.get("artists") or []:
+        name = a.get("name") or ""
+        if name:
+            names.append(name)
+            names.append(primary_artist(name))
+    return [n for n in names if n]
+
+
+def _fold_artist(s: str) -> str:
+    """Normalised artist name with "$" read as "s", so "Too $hort" matches "Too Short"."""
+    return normalise(s.replace("$", "s"))
+
+
 def score_match(track: dict, result: dict) -> str:
     track_artist = track["primary_artist"].lower()
     track_title = clean_title(track["title"]).lower()
@@ -151,7 +168,8 @@ def score_match(track: dict, result: dict) -> str:
     if artist_match and title_match:
         return "high"
 
-    norm_artist_match = normalise(track_artist) == normalise(result_artist)
+    wanted_artist = _fold_artist(track_artist)
+    norm_artist_match = any(_fold_artist(n) == wanted_artist for n in _artist_names(result))
     norm_title_match = normalise(track_title) == normalise(result_title)
 
     if norm_artist_match and norm_title_match:

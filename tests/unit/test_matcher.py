@@ -161,6 +161,48 @@ def test_score_match_cleans_local_album_version():
     assert score_match(track, result) in ("exact", "high")
 
 
+# ── score_match: duo, featured and symbol artist credits ────────────────────
+
+def test_score_match_duo_credit_macklemore_thrift_shop():
+    track = {"primary_artist": "Macklemore", "title": "Thrift Shop", "album": "X"}
+    result = {"artists": [{"name": "Macklemore & Ryan Lewis"}], "name": "Thrift Shop (feat. Wanz)", "album": {"name": "Y"}}
+    assert score_match(track, result) == "high"
+
+def test_score_match_duo_credit_selena_gomez_and_the_scene():
+    track = {"primary_artist": "Selena Gomez", "title": "Love You Like A Love Song", "album": "X"}
+    result = {"artists": [{"name": "Selena Gomez & The Scene"}], "name": "Love You Like a Love Song", "album": {"name": "Y"}}
+    assert score_match(track, result) == "high"
+
+def test_score_match_featured_credit_nate_dogg_regulate():
+    track = {"primary_artist": "Nate Dogg", "title": "Regulate", "album": "X"}
+    result = {"artists": [{"name": "Warren G"}, {"name": "Nate Dogg"}], "name": "Regulate", "album": {"name": "Y"}}
+    assert score_match(track, result) == "high"
+
+def test_score_match_featured_credit_wiz_khalifa_when_i_grow_up():
+    track = {"primary_artist": "Wiz Khalifa", "title": "When I Grow Up", "album": "X"}
+    result = {
+        "artists": [{"name": "Dimitri Vegas & Like Mike"}, {"name": "Wiz Khalifa"}],
+        "name": "When I Grow Up (feat. Wiz Khalifa)",
+        "album": {"name": "Y"},
+    }
+    assert score_match(track, result) == "high"
+
+def test_score_match_dollar_sign_too_short_the_ghetto():
+    track = {"primary_artist": "Too Short", "title": "The Ghetto", "album": "X"}
+    result = {"artists": [{"name": "Too $hort"}], "name": "The Ghetto", "album": {"name": "Y"}}
+    assert score_match(track, result) == "high"
+
+def test_score_match_duo_credit_does_not_match_other_artist():
+    track = {"primary_artist": "Eminem", "title": "Lose Yourself", "album": "X"}
+    result = {"artists": [{"name": "Rihanna & Friends"}], "name": "Lose Yourself", "album": {"name": "Y"}}
+    assert score_match(track, result) == "none"
+
+def test_score_match_duo_credit_does_not_match_other_title():
+    track = {"primary_artist": "Macklemore", "title": "Thrift Shop", "album": "X"}
+    result = {"artists": [{"name": "Macklemore & Ryan Lewis"}], "name": "Can't Hold Us", "album": {"name": "Y"}}
+    assert score_match(track, result) == "none"
+
+
 # ── normalise: Unicode diacritics ───────────────────────────────────────────
 
 def test_normalise_strips_diacritics_umlaut():
