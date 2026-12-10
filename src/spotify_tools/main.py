@@ -277,7 +277,11 @@ def setup_logging(log_dir: str = LOG_DIR, debug: bool = False):
 
     for handler in (file_handler, stream_handler):
         handler.addFilter(SafeLogFilter())  # no bearer token on disk, no multi-KB API dumps
-    logging.basicConfig(level=logging.DEBUG, handlers=[file_handler, stream_handler])
+    # Attach directly: basicConfig is a no-op once root has any handler, which left the run log empty.
+    root = logging.getLogger()
+    root.setLevel(logging.DEBUG)
+    root.addHandler(file_handler)
+    root.addHandler(stream_handler)
     for noisy in ("spotipy", "urllib3"):  # their per-request DEBUG lines (request URLs, full response dumps) flooded the run log
         logging.getLogger(noisy).setLevel(logging.INFO)
     return log_file

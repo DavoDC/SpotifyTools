@@ -36,6 +36,24 @@ def test_setup_logging_quiets_spotipy_and_urllib3(tmp_path):
             logging.getLogger(name).setLevel(level)
 
 
+def test_setup_logging_writes_file_even_when_root_has_a_handler(tmp_path):
+    root = logging.getLogger()
+    before = list(root.handlers)
+    before_level = root.level
+    root.addHandler(logging.NullHandler())
+    try:
+        log_file = main.setup_logging(str(tmp_path))
+        logging.info("[STAGE] probe start")
+    finally:
+        for handler in list(root.handlers):
+            if handler not in before:
+                root.removeHandler(handler)
+                handler.close()
+        root.setLevel(before_level)
+    with open(log_file, encoding="utf-8") as fh:
+        assert "[STAGE] probe start" in fh.read()
+
+
 def _run_logged_sample(tmp_path, **setup_kwargs):
     # basicConfig is a no-op when root already has handlers (pytest adds its own), so the
     # root handlers and level are cleared for the call and restored in finally.
