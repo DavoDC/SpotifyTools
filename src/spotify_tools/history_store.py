@@ -26,6 +26,7 @@ import shutil
 from datetime import datetime
 
 from spotify_tools import matcher
+from spotify_tools.spotify_interface import track_id_from_uri
 
 CURRENT_VERSION = 2
 
@@ -100,7 +101,7 @@ class HistoryStore:
 
         spotify_id = None
         if spotify_uri:
-            spotify_id = spotify_uri.split(":")[-1]
+            spotify_id = track_id_from_uri(spotify_uri)
 
         tracks[key] = {
             "state": state,
@@ -144,7 +145,7 @@ class HistoryStore:
 
             decided_at = entry.get("decided_at", datetime.now().isoformat())
             spotify_uri = entry.get("spotify_uri")
-            spotify_id = spotify_uri.split(":")[-1] if spotify_uri else None
+            spotify_id = track_id_from_uri(spotify_uri)
             state = entry.get("state", "unmatched")
 
             tracks[key] = {

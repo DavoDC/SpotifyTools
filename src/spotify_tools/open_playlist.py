@@ -21,6 +21,7 @@ sys.path.insert(0, SRC_DIR)
 from spotify_tools.config import load_config, CONFIG_PATH
 from spotify_tools.spotify_client import RealSpotifyClient
 from spotify_tools.paths import REPO_ROOT
+from spotify_tools.spotify_interface import track_url  # re-exported: public name
 
 CACHE_DIR = os.path.join(REPO_ROOT, "data", "playlist_cache")
 LOG_FILE = os.path.join(REPO_ROOT, "data", "logs", "open_playlist.log")
@@ -81,13 +82,6 @@ def build_search_url(artist: str, title: str) -> str:
     """Spotify search link for "artist title". safe="" escapes a slash or ampersand."""
     from urllib.parse import quote
     return "https://open.spotify.com/search/" + quote(f"{artist} {title}", safe="")
-
-
-def track_url(spotify_id: str | None) -> str:
-    """Spotify track link for a track ID. Empty or None ID returns ""."""
-    if not spotify_id:
-        return ""
-    return f"https://open.spotify.com/track/{spotify_id}"
 
 
 def format_track_lines(tracks: list[tuple[str, str]]) -> list[str]:

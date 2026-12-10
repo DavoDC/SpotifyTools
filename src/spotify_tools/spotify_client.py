@@ -13,7 +13,7 @@ from datetime import datetime
 import spotipy
 from spotipy.oauth2 import SpotifyOAuth
 
-from spotify_tools.spotify_interface import SpotifyInterface, AddResult, RemoveResult
+from spotify_tools.spotify_interface import SpotifyInterface, AddResult, RemoveResult, track_url
 from spotify_tools.matcher import clean_title, clean_artist, score_match, order_candidates, search_query
 from spotify_tools.paths import REPO_ROOT
 from spotify_tools.search_budget import (
@@ -60,8 +60,7 @@ def _detail_row(track: dict) -> dict:
     album = track.get("album") or {}
     release_date = album.get("release_date", "")
     track_id = track.get("id") or ""
-    url = ((track.get("external_urls") or {}).get("spotify")) or (
-        f"https://open.spotify.com/track/{track_id}" if track_id else "")
+    url = ((track.get("external_urls") or {}).get("spotify")) or track_url(track_id)
     return {
         "artist": " & ".join(a["name"] for a in artists) if artists else "Unknown",
         "title": track.get("name", "Unknown"),

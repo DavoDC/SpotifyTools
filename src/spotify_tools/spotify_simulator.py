@@ -8,7 +8,7 @@ import json
 import logging
 from typing import Optional
 
-from spotify_tools.spotify_interface import SpotifyInterface, AddResult, RemoveResult
+from spotify_tools.spotify_interface import SpotifyInterface, AddResult, RemoveResult, track_url
 
 
 class SimulatedSpotifyClient(SpotifyInterface):
@@ -197,7 +197,7 @@ class SimulatedSpotifyClient(SpotifyInterface):
             # synthetic, taken from the URI, so the url is never a real track.
             "id": suffix,
             "uri": uri,
-            "url": f"https://open.spotify.com/track/{suffix}",
+            "url": track_url(suffix),
             "isrc": "",
             "popularity": 0,
             "explicit": False,

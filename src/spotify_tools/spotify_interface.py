@@ -114,3 +114,15 @@ class SpotifyInterface(ABC):
         """Return the same keys as get_playlist_tracks_detailed for Liked Songs,
         most-recently-added first. limit caps the read (and the pagination)."""
         ...
+
+
+def track_url(spotify_id: str | None) -> str:
+    """Spotify track link for a track ID. Empty or None ID returns ""."""
+    if not spotify_id:
+        return ""
+    return f"https://open.spotify.com/track/{spotify_id}"
+
+
+def track_id_from_uri(spotify_uri: str | None) -> str | None:
+    """Track ID from a "spotify:track:<id>" URI (the last ':' part). Empty or None returns None."""
+    return spotify_uri.split(":")[-1] if spotify_uri else None
