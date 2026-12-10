@@ -317,3 +317,26 @@ def test_renamed_artist_identical_names():
 
 def test_renamed_artist_lone_article_not_renamed():
     assert _renamed_artist("the", "the weeknd") is False
+
+
+# --- renamed-artist duration guard ---
+
+def test_renamed_artist_high_rejected_when_durations_differ():
+    track = {"primary_artist": "Kyle", "title": "Ice Cream", "album": "", "duration_ms": 180000}
+    result = {"artists": [{"name": "Wild Kyle"}], "name": "Ice Cream", "album": {"name": ""}, "duration_ms": 240000}
+    assert score_match(track, result) != "high"
+
+def test_renamed_artist_high_kept_when_durations_within_5s():
+    track = {"primary_artist": "Kyle", "title": "Ice Cream", "album": "", "duration_ms": 180000}
+    result = {"artists": [{"name": "Wild Kyle"}], "name": "Ice Cream", "album": {"name": ""}, "duration_ms": 182000}
+    assert score_match(track, result) == "high"
+
+def test_renamed_artist_high_kept_without_duration_keys():
+    track = {"primary_artist": "Young Jeezy", "title": "Put On", "album": ""}
+    result = {"artists": [{"name": "Jeezy"}], "name": "Put On", "album": {"name": ""}}
+    assert score_match(track, result) == "high"
+
+def test_renamed_artist_high_kept_when_track_duration_zero():
+    track = {"primary_artist": "Young Jeezy", "title": "Put On", "album": "", "duration_ms": 0}
+    result = {"artists": [{"name": "Jeezy"}], "name": "Put On", "album": {"name": ""}, "duration_ms": 200000}
+    assert score_match(track, result) == "high"

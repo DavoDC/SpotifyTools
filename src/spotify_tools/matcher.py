@@ -178,6 +178,18 @@ def _fold_artist(s: str) -> str:
     return normalise(s.replace("$", "s"))
 
 
+RENAMED_ARTIST_MAX_DURATION_DIFF_MS = 5000
+
+
+def _durations_agree(track: dict, result: dict) -> bool:
+    """True unless both sides carry a duration and they differ by more than the renamed-artist limit.
+    A missing or zero duration on either side never blocks a match."""
+    a, b = track.get("duration_ms"), result.get("duration_ms")
+    if not a or not b:
+        return True
+    return abs(a - b) <= RENAMED_ARTIST_MAX_DURATION_DIFF_MS
+
+
 def score_match(track: dict, result: dict) -> str:
     track_artist = track["primary_artist"].lower()
     track_title = clean_title(track["title"]).lower()
@@ -204,7 +216,7 @@ def score_match(track: dict, result: dict) -> str:
     if norm_artist_match and norm_title_match:
         return "high"
 
-    if norm_title_match and any(_renamed_artist(_word_fold(track_artist), _word_fold(a.get("name") or "")) for a in result.get("artists") or []):
+    if norm_title_match and _durations_agree(track, result) and any(_renamed_artist(_word_fold(track_artist), _word_fold(a.get("name") or "")) for a in result.get("artists") or []):
         return "high"
 
     # Partial word overlap on title

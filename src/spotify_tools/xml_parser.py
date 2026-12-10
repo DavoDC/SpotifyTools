@@ -3,6 +3,19 @@ import os
 from typing import Optional
 
 
+def parse_length_ms(text: Optional[str]) -> Optional[int]:
+    """Whole milliseconds from a .NET TimeSpan "HH:MM:SS(.fraction)" string, or None when missing or unparsable."""
+    if not text:
+        return None
+    hms, _, frac = text.strip().partition(".")
+    parts = hms.split(":")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts) or (frac and not frac.isdigit()):
+        return None
+    h, m, s = (int(p) for p in parts)
+    ms = int((frac + "000")[:3]) if frac else 0
+    return (h * 3600 + m * 60 + s) * 1000 + ms
+
+
 def parse_track(root: ET.Element) -> dict:
     def get(tag) -> Optional[str]:
         el = root.find(tag)
@@ -18,6 +31,7 @@ def parse_track(root: ET.Element) -> dict:
         "all_artists": all_artists,
         "album": get("Album") or "",
         "year": get("Year"),
+        "duration_ms": parse_length_ms(get("Length")),
     }
 
 

@@ -1,5 +1,5 @@
 import pytest
-from spotify_tools.xml_parser import parse_track, parse_library
+from spotify_tools.xml_parser import parse_track, parse_library, parse_length_ms
 import xml.etree.ElementTree as ET
 import os
 
@@ -120,3 +120,30 @@ def test_parse_library_skips_broken_xml():
 def test_parse_library_includes_source_file():
     tracks = parse_library(FIXTURES_DIR)
     assert all("source_file" in t for t in tracks)
+
+
+# parse_length_ms and duration_ms
+
+def test_parse_length_ms_whole_minutes():
+    assert parse_length_ms("00:03:00.0000000") == 180000
+
+def test_parse_length_ms_fraction_truncated_to_ms():
+    assert parse_length_ms("00:03:25.4930000") == 205493
+
+def test_parse_length_ms_no_fraction():
+    assert parse_length_ms("01:00:00") == 3600000
+
+def test_parse_length_ms_none_is_none():
+    assert parse_length_ms(None) is None
+
+def test_parse_length_ms_empty_is_none():
+    assert parse_length_ms("") is None
+
+def test_parse_length_ms_garbage_is_none():
+    assert parse_length_ms("garbage") is None
+
+def test_parse_track_reads_length_as_duration_ms():
+    xml = "<Track><Title>Test</Title><Length>00:03:00.0000000</Length></Track>"
+    root = ET.fromstring(xml)
+    track = parse_track(root)
+    assert track["duration_ms"] == 180000
