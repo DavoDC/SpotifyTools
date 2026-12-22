@@ -16,6 +16,7 @@ SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SRC_DIR)
 from spotify_tools.spotify_client import RealSpotifyClient, _retry_call
 from spotify_tools.paths import REPO_ROOT
+from spotify_tools.log_filter import scrub
 
 SILENT = "--silent" in sys.argv
 
@@ -26,6 +27,8 @@ LOG_FILE = os.path.join(LOG_DIR, f"diagnose_{datetime.now().strftime('%Y%m%d_%H%
 
 
 def out(msg=""):
+    # Scrub before both the file and the console: exception text can carry bearer tokens.
+    msg = scrub(str(msg))
     with open(LOG_FILE, "a", encoding="utf-8") as f:
         f.write(msg + "\n")
     if not SILENT:
