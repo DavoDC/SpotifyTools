@@ -70,9 +70,13 @@ class HistoryStore:
         """
         data = self._try_load(self.path)
         if data is None:
+            if os.path.exists(self.path):
+                self._keep_damaged_copy()
             data = self._try_load(self._backup_path)
             if data is not None:
                 logging.warning("Primary history corrupt/missing, loaded backup")
+                if problems is not None:
+                    problems.append("history.json was missing or damaged, so the history was loaded from its backup")
             else:
                 if problems is not None and (os.path.exists(self.path) or os.path.exists(self._backup_path)):
                     problems.append("history.json and its backup could not be read, so the history is empty")
@@ -163,6 +167,17 @@ class HistoryStore:
         except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
             logging.warning(f"Failed to load {path}: {e}")
             return None
+
+    def _keep_damaged_copy(self):
+        """Copy an unreadable history.json to history.json.corrupt once. Never overwrites an existing copy."""
+        corrupt_path = self.path + ".corrupt"
+        if os.path.exists(corrupt_path):
+            return
+        try:
+            shutil.copy2(self.path, corrupt_path)
+            logging.warning(f"Damaged history kept at {corrupt_path}")
+        except OSError as e:
+            logging.warning(f"Could not keep a copy of damaged history: {e}")
 
     def _migrate_v1(self, old_data: dict) -> dict:
         """Migrate v1 flat format to v2 nested format.
