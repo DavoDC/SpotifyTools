@@ -29,6 +29,7 @@ from spotify_tools import matcher
 from spotify_tools.spotify_interface import track_id_from_uri
 
 CURRENT_VERSION = 2
+CORRUPT_COPY_CAP = 10
 
 
 def _is_versionless_v2(data: dict) -> bool:
@@ -169,13 +170,23 @@ class HistoryStore:
             return None
 
     def _keep_damaged_copy(self):
-        """Copy an unreadable history.json to history.json.corrupt once. Never overwrites an existing copy."""
-        corrupt_path = self.path + ".corrupt"
-        if os.path.exists(corrupt_path):
-            return
+        """Keep each distinct unreadable history.json as .corrupt, .corrupt.1, ... (capped at 10 copies).
+
+        Identical damage that is already kept is skipped. Existing copies are never overwritten.
+        """
         try:
-            shutil.copy2(self.path, corrupt_path)
-            logging.warning(f"Damaged history kept at {corrupt_path}")
+            with open(self.path, "rb") as f:
+                damaged = f.read()
+            names = [self.path + ".corrupt"] + [f"{self.path}.corrupt.{n}" for n in range(1, CORRUPT_COPY_CAP)]
+            for name in names:
+                if not os.path.exists(name):
+                    shutil.copy2(self.path, name)
+                    logging.warning(f"Damaged history kept at {name}")
+                    return
+                with open(name, "rb") as f:
+                    if f.read() == damaged:
+                        return
+            logging.warning(f"Damaged history not kept: {CORRUPT_COPY_CAP} copies already exist")
         except OSError as e:
             logging.warning(f"Could not keep a copy of damaged history: {e}")
 
