@@ -327,7 +327,8 @@ def run_pipeline(client: SpotifyInterface,
                  report_dir: str = REPORT_DIR,
                  search_delay: float = SEARCH_DELAY_S,
                  interactive: bool = True,
-                 status_path: str | None = None) -> dict:
+                 status_path: str | None = None,
+                 dry_run: bool = False) -> dict:
     """Run the full sync pipeline. Returns summary dict for testing.
 
     Args:
@@ -340,11 +341,12 @@ def run_pipeline(client: SpotifyInterface,
         interactive: if True, shows progress and waits for Enter at end
         status_path: if given, a sync status JSON file is written at stage
             starts, every 10 searches, and at the end (see sync_status.py)
+        dry_run: a simulated run; it fails only on an abort, never because every search failed
     """
     status = _StatusReporter(status_path, datetime.now())
     try:
         return _run_pipeline(client, config, history_store, history_path,
-                             report_dir, search_delay, interactive, status)
+                             report_dir, search_delay, interactive, status, dry_run)
     except SearchBudgetExhausted:
         # The call budget ran out outside the search stage (playlist reads or writes): not an error.
         # History is saved by the stages that ran; the run ends done and the next run resumes.
@@ -376,7 +378,8 @@ def _run_pipeline(client: SpotifyInterface,
                   report_dir: str,
                   search_delay: float,
                   interactive: bool,
-                  status: _StatusReporter) -> dict:
+                  status: _StatusReporter,
+                  dry_run: bool = False) -> dict:
     start = datetime.now()
 
     # Load history + create backup
@@ -507,7 +510,7 @@ def _run_pipeline(client: SpotifyInterface,
     to_add_uris = []
     pending_tracks = {}  # uri -> (key, label, confidence, source_file) - awaiting Spotify confirmation
     history_dirty = False
-    rate_abort = ""  # set when Spotify throttled hard and the search stage stopped early
+    run_error = None  # set (even to "") when the search stage aborted: a rate limit, or every search failed
     budget_note = ""  # set when the rolling search budget ran out; the run still ends done
     search_start = datetime.now()
     max_searches = _max_searches_per_run()
@@ -542,7 +545,7 @@ def _run_pipeline(client: SpotifyInterface,
                 matches = client.search_track(t)
             except RateLimitAbort as e:
                 logging.error(f"Stopping the search stage at {i}/{n}: {e}")
-                rate_abort = str(e)
+                run_error = str(e)
                 break
             except SearchBudgetExhausted:
                 logging.warning(f"{BUDGET_NOTE} (stopped at {i}/{n})")
@@ -768,9 +771,11 @@ def _run_pipeline(client: SpotifyInterface,
     }
     if budget_note:
         result["note"] = budget_note
-    if rate_abort:
-        result["error"] = rate_abort  # a failed run: _exit_code turns this into exit 1
-        status.fail(rate_abort)
+    if run_error is None and not dry_run and searches_done > 0 and error_count == searches_done:
+        run_error = f"every search failed ({error_count} of {searches_done})"
+    if run_error is not None:
+        result["error"] = run_error  # a failed run: _exit_code turns this into exit 1
+        status.fail(run_error)
     else:
         status.finish(_status_summary(result))
     if interactive:
@@ -891,6 +896,7 @@ def _sync(config: dict, simulate: bool, reset_exhausted: bool, prompt: bool, sta
         search_delay=SEARCH_DELAY_S if not simulate else 0,
         interactive=prompt,
         status_path=status_file,
+        dry_run=simulate,
     )
     return _exit_code(result)
 

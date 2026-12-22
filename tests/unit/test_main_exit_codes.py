@@ -118,6 +118,54 @@ def test_rate_limit_abort_run_exits_nonzero_and_writes_error_status(monkeypatch,
     assert read_status(str(status))["error"] == "Retry-After 3600s"
 
 
+def test_rate_limit_abort_with_empty_message_exits_nonzero(monkeypatch, tmp_path):
+    def throttled(self, track):
+        raise RateLimitAbort("")
+    monkeypatch.setattr(SimulatedSpotifyClient, "search_track", throttled)
+    status = tmp_path / "status.json"
+    assert _run_main(monkeypatch, tmp_path, "--simulate", "--status-file", str(status)) == 1
+    assert read_status(str(status))["state"] == "error"
+
+
+def _run_real_path_on_simulator(monkeypatch, tmp_path, *argv):
+    """A real (non-simulated) run whose Spotify client is the offline simulator, so no network is used."""
+    fixture = os.path.join(REPO_ROOT, "tests", "fixtures", "golden_spotify_responses.json")
+    monkeypatch.setattr(spotify_client, "RealSpotifyClient",
+                        lambda cfg: SimulatedSpotifyClient(fixture_path=fixture))
+    monkeypatch.setattr(main_mod, "_pause", lambda prompt: None)
+    return _run_main(monkeypatch, tmp_path, *argv)
+
+
+def test_every_search_failing_exits_nonzero_and_writes_error_status(monkeypatch, tmp_path):
+    def every_search_raises(self, track):
+        raise RuntimeError("search 500")
+    monkeypatch.setattr(SimulatedSpotifyClient, "search_track", every_search_raises)
+    status = tmp_path / "status.json"
+    assert _run_real_path_on_simulator(monkeypatch, tmp_path, "--status-file", str(status)) == 1
+    assert read_status(str(status))["state"] == "error"
+
+
+def test_some_searches_failing_exits_zero(monkeypatch, tmp_path):
+    original = SimulatedSpotifyClient.search_track
+    calls = {"n": 0}
+
+    def first_raises_rest_work(self, track):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("one search 500")
+        return original(self, track)
+    monkeypatch.setattr(SimulatedSpotifyClient, "search_track", first_raises_rest_work)
+    assert _run_real_path_on_simulator(monkeypatch, tmp_path) == 0
+    assert calls["n"] > 1
+
+
+def test_dry_run_with_every_search_failing_still_exits_zero(monkeypatch, tmp_path):
+    def every_search_raises(self, track):
+        raise RuntimeError("search 500")
+    monkeypatch.setattr(SimulatedSpotifyClient, "search_track", every_search_raises)
+    assert _run_main(monkeypatch, tmp_path, "--simulate") == 0
+
+
 def test_spotify_connect_failure_exits_nonzero_and_releases_lock(monkeypatch, tmp_path):
     def no_client(cfg):
         raise RuntimeError("bad client secret")
