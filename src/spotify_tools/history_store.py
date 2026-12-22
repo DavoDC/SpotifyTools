@@ -69,8 +69,9 @@ class HistoryStore:
 
         Pass a list as problems to learn when the result is empty only because history files exist but
         cannot be read (partial input). A true first run (no history or backup file) reports nothing.
+        An unreadable primary file raises OSError instead of being treated as damaged, so save() never overwrites it.
         """
-        data = self._try_load(self.path)
+        data = self._try_load(self.path, strict=True)
         damaged = False
         if data is None:
             if os.path.exists(self.path):
@@ -169,8 +170,11 @@ class HistoryStore:
             "source_file": source_file or existing.get("source_file"),
         }
 
-    def _try_load(self, path: str) -> dict | None:
-        """Try to load and parse JSON from path. Returns None on failure."""
+    def _try_load(self, path: str, strict: bool = False) -> dict | None:
+        """Try to load and parse JSON from path. Returns None on failure.
+
+        With strict=True an OSError from open or read is re-raised instead of returning None.
+        """
         if not os.path.exists(path):
             return None
         try:
@@ -180,7 +184,12 @@ class HistoryStore:
                 logging.warning(f"History file is not a dict: {path}")
                 return None
             return data
-        except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
+        except OSError as e:
+            if strict:
+                raise
+            logging.warning(f"Failed to load {path}: {e}")
+            return None
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
             logging.warning(f"Failed to load {path}: {e}")
             return None
 
