@@ -161,7 +161,7 @@ def test_record_drops_entries_older_than_24_hours(tmp_path, clock):
 def test_save_is_atomic_and_leaves_no_temp_file(tmp_path, clock):
     b = SearchBudget(str(tmp_path / "s.json"), now=clock)
     b.record()
-    assert sorted(os.listdir(tmp_path)) == ["s.json"]
+    assert sorted(os.listdir(tmp_path)) == ["s.json", "s.json.lock"]  # the empty lock file stays
 
 
 @pytest.mark.parametrize("content", ["{not json", "", "[1, 2]", '{"timestamps": "nope"}'])

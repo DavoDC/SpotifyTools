@@ -24,12 +24,25 @@ Cap state: data/cap_state.json holds {"hourly", "daily", "changed_at"}; a
 missing or unusable file means the ceilings apply.
 A missing or corrupt ledger counts as empty. Saves go to a temp file that is
 then os.replace'd over the target, so a crash never leaves a half-written file.
+
+Locking: more than one process uses these files, so every read and read-modify-write
+takes an OS lock on <file>.lock. The OS frees it when its holder exits or is killed,
+so there is never a stale lock to clear (the empty .lock file stays). Waiting stops
+after LOCK_TIMEOUT_S, and every fallback errs towards counting more, not less:
+- an attempt that cannot be saved under the lock goes to its own
+  <ledger>.<id>.pending file, which every reader counts and the next locked save
+  folds in. The shared ledger is never written without the lock.
+- a block's halved caps are written anyway: that write only ever lowers the caps.
+- a read goes ahead unlocked.
 """
+import contextlib
+import glob
 import json
 import logging
 import math
 import os
 import time
+import uuid
 
 from spotify_tools.atomic_io import atomic_write_json
 from spotify_tools.paths import REPO_ROOT
@@ -44,6 +57,58 @@ CALL_HOURLY_CAP = 400  # default ceiling for every non-search API call per rolli
 CALL_HOURLY_MAX = 800  # hard maximum for SPOTIFY_CALL_HOURLY_CAP
 HOUR_S = 3600
 DAY_S = 86400
+LOCK_TIMEOUT_S = 5.0   # longest wait for a ledger lock; a holder needs milliseconds
+LOCK_POLL_S = 0.01
+
+if os.name == "nt":
+    import msvcrt
+
+    def _try_lock(fd: int) -> None:
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+
+    def _unlock(fd: int) -> None:
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _try_lock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _unlock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def _file_lock(path: str):
+    """Lock <path>.lock across processes. Yields True when held, False when it could not be taken.
+
+    Not reentrant. Never raises for a lock failure.
+    """
+    fd = None
+    held = False
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT, 0o666)
+        deadline = time.monotonic() + LOCK_TIMEOUT_S
+        while not held:
+            try:
+                _try_lock(fd)
+                held = True
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(LOCK_POLL_S)
+    except OSError:
+        pass  # the folder or the lock file cannot be opened: same as not getting the lock
+    try:
+        yield held
+    finally:
+        if fd is not None:
+            if held:
+                with contextlib.suppress(OSError):
+                    _unlock(fd)
+            os.close(fd)
+
 
 SEARCH_LEDGER_PATH = os.path.join(REPO_ROOT, "data", "search_ledger.json")
 CAP_STATE_PATH = os.path.join(REPO_ROOT, "data", "cap_state.json")
@@ -142,9 +207,26 @@ class _RollingLedger:
         """(cap, span in seconds) pairs that must all hold for an attempt to be allowed."""
         raise NotImplementedError
 
-    def _read(self) -> list[float]:
+    def _pending_files(self) -> list[str]:
+        """Attempts saved beside the ledger because it could not be updated."""
+        return glob.glob(glob.escape(self._path) + ".*.pending")
+
+    def _read(self, pending: list[str] | None = None) -> list[float]:
+        """Every saved attempt: the pending files, then the ledger.
+
+        That order matters: a save replaces the ledger before it deletes what it folded in.
+        """
+        if pending is None:
+            pending = self._pending_files()
+        stamps = []
+        for path in pending + [self._path]:
+            stamps += self._read_file(path)
+        return stamps
+
+    @staticmethod
+    def _read_file(path: str) -> list[float]:
         try:
-            with open(self._path, "r", encoding="utf-8") as fh:
+            with open(path, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
         except (OSError, ValueError):
             return []
@@ -157,7 +239,9 @@ class _RollingLedger:
     def blocked_until(self) -> float | None:
         """Epoch second when the next attempt becomes allowed, or None when one is allowed now."""
         now = self._now()
-        entries = self._read() + self._unsaved
+        # Locked so a read never holds the file open while another process replaces it.
+        with _file_lock(self._path):
+            entries = self._read() + self._unsaved
         until = None
         for cap, span in self._windows():
             recent = sorted(t for t in entries if t > now - span)
@@ -174,9 +258,24 @@ class _RollingLedger:
         """Log one attempt and save. A save failure is logged, never raised."""
         now = self._now()
         self._unsaved.append(now)
-        keep = [t for t in self._read() + self._unsaved if t > now - self.KEEP_S]
+        with _file_lock(self._path) as held:
+            if held:
+                pending = self._pending_files()
+                keep = [t for t in self._read(pending) + self._unsaved if t > now - self.KEEP_S]
+                try:
+                    atomic_write_json(self._path, {"timestamps": keep})
+                except OSError as e:
+                    logging.warning(f"Could not save {self.LABEL} {self._path}: {e}")
+                else:
+                    self._unsaved = []
+                    for path in pending:
+                        with contextlib.suppress(OSError):
+                            os.remove(path)  # left behind, it is only counted twice
+                    return
+            else:
+                logging.warning(f"Could not lock {self.LABEL} {self._path}; saving the attempt beside it")
         try:
-            atomic_write_json(self._path, {"timestamps": keep})
+            atomic_write_json(f"{self._path}.{uuid.uuid4().hex}.pending", {"timestamps": self._unsaved})
         except OSError as e:
             logging.warning(f"Could not save {self.LABEL} {self._path}: {e}")
             return
@@ -206,6 +305,10 @@ class SearchBudget(_RollingLedger):
 
     def caps(self) -> tuple[int, int]:
         """The (hourly, daily) caps in force right now."""
+        with _file_lock(self._cap_state_path):
+            return self._caps_unlocked()
+
+    def _caps_unlocked(self) -> tuple[int, int]:
         state = _read_cap_state(self._cap_state_path)
         if state is None:
             return self._hourly_ceiling, self._daily_ceiling
@@ -214,15 +317,17 @@ class SearchBudget(_RollingLedger):
     def on_block(self) -> None:
         """Halve both caps (from the caps in force now) and restart the ramp. Never raises."""
         now = self._now()
-        hourly, daily = self.caps()
-        state = {"hourly": max(HOURLY_FLOOR, hourly // 2),
-                 "daily": max(DAILY_FLOOR, daily // 2),
-                 "changed_at": now}
-        try:
-            atomic_write_json(self._cap_state_path, state)
-        except OSError as e:
-            logging.warning(f"Could not save search cap state {self._cap_state_path}: {e}")
-
+        with _file_lock(self._cap_state_path) as held:
+            if not held:
+                logging.warning(f"Could not lock search cap state {self._cap_state_path}; lowering it anyway")
+            hourly, daily = self._caps_unlocked()
+            state = {"hourly": max(HOURLY_FLOOR, hourly // 2),
+                     "daily": max(DAILY_FLOOR, daily // 2),
+                     "changed_at": now}
+            try:
+                atomic_write_json(self._cap_state_path, state)
+            except OSError as e:
+                logging.warning(f"Could not save search cap state {self._cap_state_path}: {e}")
 
 
 class CallBudget(_RollingLedger):
