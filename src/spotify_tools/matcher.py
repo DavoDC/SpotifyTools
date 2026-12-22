@@ -97,10 +97,22 @@ def title_key(title: str) -> str:
     return normalise(clean_title(text))
 
 
+_QUOTES_RE = re.compile(r'["\u201c\u201d\u201e\u201f]')
+
+
+def _strip_quotes(s: str) -> str:
+    """Replace straight and curly double quotes with a space, then collapse runs of spaces. An unbalanced quote
+    inside artist:"..." or track:"..." makes Spotify find nothing."""
+    return re.sub(r"\s+", " ", _QUOTES_RE.sub(" ", s)).strip()
+
+
 def search_query(artist: str, title: str, strict: bool = True) -> str:
-    """Spotify search string for a track: strict is the field-filtered form, else the broad fallback. Both clean the artist and title first."""
+    """Spotify search string for a track: strict is the field-filtered form, else the broad fallback. Both clean the artist and title first.
+    Strict fields also lose any double quotes, which would unbalance the quoted field."""
     a, t = clean_artist(artist), clean_title(title)
-    return f'artist:"{a}" track:"{t}"' if strict else f"{a} {t}"
+    if not strict:
+        return f"{a} {t}"
+    return f'artist:"{_strip_quotes(a)}" track:"{_strip_quotes(t)}"'
 
 
 def content_key(artist: str, title: str) -> str:

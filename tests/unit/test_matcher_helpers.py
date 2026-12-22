@@ -141,6 +141,23 @@ def test_search_query_strict_cleans_artist_and_title():
     assert search_query("Artist feat. Other", "Song (Remastered 2011)", strict=True) == expected
 
 
+def test_search_query_strict_drops_quotes_inside_fields():
+    assert search_query("Artist", 'Say "Hi"') == 'artist:"Artist" track:"Say Hi"'
+
+
+def test_search_query_strict_drops_curly_quotes_inside_fields():
+    assert search_query("Artist", "Say \u201cHi\u201d") == 'artist:"Artist" track:"Say Hi"'
+    assert search_query("Some \u201cName\u201d", "Song") == 'artist:"Some Name" track:"Song"'
+
+
+def test_search_query_strict_collapses_spaces_after_quote_strip():
+    assert search_query("Artist", 'Say  "Hi"   there') == 'artist:"Artist" track:"Say Hi there"'
+
+
+def test_search_query_broad_keeps_quotes():
+    assert search_query("Artist", 'Say "Hi"', strict=False) == 'Artist Say "Hi"'
+
+
 def test_search_query_broad_fallback_is_plain_text():
     assert search_query("Daft Punk", "One More Time", strict=False) == "Daft Punk One More Time"
 
