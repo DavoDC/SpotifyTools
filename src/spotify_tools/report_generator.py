@@ -8,6 +8,21 @@ from spotify_tools.reconciler import MAX_SEARCH_ATTEMPTS
 ADDED = "added"
 UNMATCHED = "unmatched"
 
+_MD_ESCAPES = str.maketrans({"\\": "\\\\", "|": "\\|", "<": "\\<", "[": "\\[", "]": "\\]"})
+
+
+def _md_text(value) -> str:
+    """Make untrusted library text safe for one Markdown table cell or list item.
+
+    Newlines become spaces so a value cannot open a new row or block; backslash,
+    pipe, angle bracket and square brackets are backslash-escaped so they cannot
+    start a table cell, HTML tag or link.
+    """
+    if value is None:
+        return ""
+    text = str(value).replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    return text.translate(_MD_ESCAPES)
+
 
 def generate_report(report_dir: str,
                     history: dict,
@@ -35,11 +50,11 @@ def generate_report(report_dir: str,
     tracks = history.get("tracks", {})
 
     all_unmatched = sorted(
-        [v["display"] for v in tracks.values() if v.get("state") == UNMATCHED],
+        [_md_text(v["display"]) for v in tracks.values() if v.get("state") == UNMATCHED],
         key=str.lower,
     )
     all_exhausted = sorted(
-        [v["display"] for v in tracks.values() if v.get("state") == "exhausted"],
+        [_md_text(v["display"]) for v in tracks.values() if v.get("state") == "exhausted"],
         key=str.lower,
     )
     total_matched = sum(1 for v in tracks.values() if v.get("state") == ADDED)
@@ -71,7 +86,7 @@ def generate_report(report_dir: str,
             f"",
         ]
         for r in recovered:
-            lines.append(f"- {r['display']}")
+            lines.append(f"- {_md_text(r['display'])}")
         lines.append("")
 
     # Removed tracks
@@ -84,7 +99,7 @@ def generate_report(report_dir: str,
             f"",
         ]
         for uri in removed_uris:
-            lines.append(f"- `{uri}`")
+            lines.append(f"- `{_md_text(uri)}`")
         lines.append("")
 
     # Unmatched
@@ -126,8 +141,8 @@ def generate_report(report_dir: str,
         lines.append("| Your Track | Closest Spotify Match |")
         lines.append("|------------|-----------------------|")
         for r in sorted(low_confidence, key=lambda x: x["track"].lower()):
-            matched = r.get("matched") or "_(no match found)_"
-            lines.append(f"| {r['track']} | {matched} |")
+            matched = _md_text(r.get("matched")) or "_(no match found)_"
+            lines.append(f"| {_md_text(r['track'])} | {matched} |")
     else:
         lines.append("_None this run._")
 

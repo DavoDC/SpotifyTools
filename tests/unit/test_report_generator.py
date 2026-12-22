@@ -113,3 +113,53 @@ def test_report_no_recovered_no_removed_no_section():
         content = open(path, encoding="utf-8").read()
         assert "Recovered" not in content
         assert "Removed" not in content
+
+
+# Library text can carry Markdown syntax and newlines; it must stay one
+# escaped row/item in the report.
+BAD = "x | <img src=https://example.invalid/p.png>\nsecond part"
+ESC = "x \\| \\<img src=https://example.invalid/p.png> second part"
+
+
+def test_low_confidence_row_is_one_escaped_line():
+    low = [{"track": BAD, "matched": BAD, "confidence": "low"}]
+    with tempfile.TemporaryDirectory() as d:
+        path = generate_report(d, _v2_history(unmatched=0, custom=0), low, [], [], total_tracks=4)
+        content = open(path, encoding="utf-8").read()
+    rows = [line for line in content.split("\n") if "example.invalid" in line]
+    assert rows == [f"| {ESC} | {ESC} |"]
+
+
+def test_unmatched_item_is_escaped_single_line():
+    history = _v2_history(unmatched=0, custom=0)
+    history["tracks"]["bad"] = {"state": "unmatched", "display": BAD}
+    with tempfile.TemporaryDirectory() as d:
+        path = generate_report(d, history, [], [], [], total_tracks=4)
+        content = open(path, encoding="utf-8").read()
+    assert f"- {ESC}\n" in content
+    assert "<img" not in content.replace("\\<img", "")
+
+
+def test_exhausted_item_is_escaped_single_line():
+    history = _v2_history(unmatched=0, custom=0)
+    history["tracks"]["bad"] = {"state": "exhausted", "display": BAD}
+    with tempfile.TemporaryDirectory() as d:
+        path = generate_report(d, history, [], [], [], total_tracks=4)
+        content = open(path, encoding="utf-8").read()
+    assert f"- {ESC}\n" in content
+
+
+def test_recovered_item_is_escaped_single_line():
+    recovered = [{"key": "k", "uri": "spotify:track:x", "display": BAD}]
+    with tempfile.TemporaryDirectory() as d:
+        path = generate_report(d, _v2_history(), [], recovered, [], total_tracks=4)
+        content = open(path, encoding="utf-8").read()
+    assert f"- {ESC}\n" in content
+
+
+def test_escape_helper_handles_backslash_and_crlf():
+    from spotify_tools.report_generator import _md_text
+    assert _md_text("a\\|b") == "a\\\\\\|b"
+    assert _md_text("a\r\nb\rc\nd") == "a b c d"
+    assert _md_text("[x]") == "\\[x\\]"
+    assert _md_text(None) == ""
