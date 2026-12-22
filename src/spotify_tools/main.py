@@ -186,6 +186,13 @@ def _uri_owners(history: dict) -> dict[str, list[str]]:
     return owners
 
 
+def _note_owner(owners: dict[str, list[str]], uri: str, key: str) -> None:
+    """Record that key now holds uri (an ADDED entry written during the run), keeping the owner map current."""
+    keys = owners.setdefault(uri, [])
+    if key not in keys:
+        keys.append(key)
+
+
 def shared_uri_groups(history: dict) -> list[list[str]]:
     """Groups of history keys that hold one Spotify track (two versions, or two spellings of one song)."""
     return [sorted(keys) for _, keys in sorted(_uri_owners(history).items()) if len(keys) > 1]
@@ -488,6 +495,7 @@ def _run_pipeline(client: SpotifyInterface,
     search_start = datetime.now()
     max_searches = _max_searches_per_run()
     searches_done = 0
+    owners = _uri_owners(history)  # built once per run; _note_owner keeps it current as ADDED entries are written
 
     if n > 0:
         status.stage_start("search", total=n)
@@ -538,7 +546,7 @@ def _run_pipeline(client: SpotifyInterface,
             versioned = bool(t.get("versioned"))
             owned = set()
             if versioned:
-                owned = {u for u, keys in _uri_owners(history).items() if any(k != key for k in keys)}
+                owned = {u for u, keys in owners.items() if any(k != key for k in keys)}
                 owned |= {u for u, (pk, *_rest) in pending_tracks.items() if pk != key}
                 history.setdefault("version_checked", [])
                 if key not in history["version_checked"]:
@@ -568,6 +576,7 @@ def _run_pipeline(client: SpotifyInterface,
                                             spotify_uri=uri,
                                             match_confidence=confidence,
                                             source_file=t.get("source_file"))
+                    _note_owner(owners, uri, key)
                     logging.debug(f"[DECISION] {label} -> {confidence.upper()} (already in playlist)")
                 else:
                     # Queue for upload - mark added only after Spotify confirms
@@ -634,6 +643,7 @@ def _run_pipeline(client: SpotifyInterface,
                         history_store.set_track(history, pk, state=ADDED,
                                                 display=pl, spotify_uri=uri,
                                                 match_confidence=pc, source_file=ps)
+                        _note_owner(owners, uri, pk)
                 for uri in result.failed:
                     if uri in pending_tracks:
                         pk, pl, _, ps = pending_tracks.pop(uri)
@@ -668,6 +678,7 @@ def _run_pipeline(client: SpotifyInterface,
                 history_store.set_track(history, pk, state=ADDED,
                                         display=pl, spotify_uri=uri,
                                         match_confidence=pc, source_file=ps)
+                _note_owner(owners, uri, pk)
                 history_dirty = True
         for uri in result.failed:
             if uri in pending_tracks:

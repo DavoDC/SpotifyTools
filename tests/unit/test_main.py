@@ -158,3 +158,45 @@ def test_partial_remove_counts_only_tracks_actually_removed():
     assert summary["removed"] == 100
     # The 50 tracks Spotify kept stay in the playlist set; the 100 it removed are gone from it.
     assert len(set(stale) & summary["playlist_uris"]) == 50
+
+
+# ── uri owner map: a URI recorded earlier in the same run counts as owned ────
+
+def test_versions_added_earlier_in_the_run_are_seen_as_owned():
+    import json
+    import tempfile
+    from spotify_tools.history_store import HistoryStore
+    from spotify_tools.main import run_pipeline
+    from spotify_tools.spotify_simulator import SimulatedSpotifyClient
+
+    remix_key = "Charli XCX|360|Charli XCX; Robyn; Yung Lean"
+
+    def hit(uri):
+        return {"spotify_id": uri.rsplit(":", 1)[-1], "name": "360", "artist": "Charli XCX",
+                "album": "x", "confidence": "exact", "uri": uri}
+
+    # Both versions get the same two candidates; whichever is searched second must skip the first's URI.
+    both = [hit("spotify:track:orig"), hit("spotify:track:other")]
+    fixture = {"initial_playlist": [], "search_responses": {"Charli XCX|360": both, remix_key: both}}
+    with tempfile.TemporaryDirectory() as d:
+        library = os.path.join(d, "lib")
+        os.makedirs(library)
+        for name, artists, album in (("o.xml", "Charli XCX", "BRAT"),
+                                     ("r.xml", "Charli XCX; Robyn; Yung Lean", "Remix")):
+            with open(os.path.join(library, name), "w", encoding="utf-8") as f:
+                f.write(f"<Track><Title>360</Title><Artists>{artists}</Artists>"
+                        f"<Album>{album}</Album><Year>2024</Year></Track>")
+        history_path = os.path.join(d, "history.json")
+        config = {"spotify_client_id": "t", "spotify_client_secret": "t",
+                  "spotify_redirect_uri": "http://localhost:8888",
+                  "spotify_playlist_id": "pl", "audiomirror_path": library}
+        client = SimulatedSpotifyClient(fixture_data=fixture)
+        run_pipeline(client=client, config=config, history_store=HistoryStore(history_path),
+                     history_path=history_path, report_dir=os.path.join(d, "reports"),
+                     search_delay=0, interactive=False)
+        with open(history_path, encoding="utf-8") as f:
+            tracks = json.load(f)["tracks"]
+
+    uris = {tracks["Charli XCX|360"]["spotify_uri"], tracks[remix_key]["spotify_uri"]}
+    assert uris == {"spotify:track:orig", "spotify:track:other"}
+    assert set(client.playlist_contents) == uris
