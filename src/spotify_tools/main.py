@@ -13,8 +13,8 @@ import sys
 import time
 from datetime import datetime
 
-from spotify_tools.config import load_config, validate_config, CONFIG_PATH
-from spotify_tools.xml_parser import parse_library
+from spotify_tools.config import load_config, validate_config, resolve_library_path, CONFIG_PATH
+from spotify_tools.track_list import load_tracks
 from spotify_tools.history_store import HistoryStore
 from spotify_tools import matcher
 from spotify_tools import run_lock
@@ -372,14 +372,15 @@ def _run_pipeline(client: SpotifyInterface,
     print(f"\n[Stage 1/4] Reading local music library...")
     logging.info("Stage 1: Parsing XML library")
     try:
-        tracks = parse_library(config["audiomirror_path"])
+        library_path = resolve_library_path(config)
+        tracks = load_tracks(library_path)
     except Exception as e:
         logging.error(f"Failed to parse library: {e}")
         print(f"  ERROR: Could not read AudioMirror library: {e}")
         return status.fail(str(e))
 
     if not tracks:
-        print(f"  ERROR: No tracks found at {config['audiomirror_path']}")
+        print(f"  ERROR: No tracks found at {library_path}")
         return status.fail("no tracks found")
 
     assign_keys(tracks)

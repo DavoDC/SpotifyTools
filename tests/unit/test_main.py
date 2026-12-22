@@ -200,3 +200,30 @@ def test_versions_added_earlier_in_the_run_are_seen_as_owned():
     uris = {tracks["Charli XCX|360"]["spotify_uri"], tracks[remix_key]["spotify_uri"]}
     assert uris == {"spotify:track:orig", "spotify:track:other"}
     assert set(client.playlist_contents) == uris
+
+
+# ── library location: a config with only library_path is enough ──────────────
+
+def test_pipeline_reads_library_from_library_path_alone():
+    import json
+    import tempfile
+    from spotify_tools.history_store import HistoryStore
+    from spotify_tools.main import run_pipeline
+    from spotify_tools.spotify_simulator import SimulatedSpotifyClient
+
+    fixtures = os.path.join(os.path.dirname(os.path.dirname(__file__)), "fixtures")
+    with open(os.path.join(fixtures, "golden_spotify_responses.json"), encoding="utf-8") as f:
+        fixture = json.load(f)
+    with tempfile.TemporaryDirectory() as d:
+        history_path = os.path.join(d, "history.json")
+        config = {"spotify_client_id": "t", "spotify_client_secret": "t",
+                  "spotify_redirect_uri": "http://localhost:8888",
+                  "spotify_playlist_id": "pl",
+                  "library_path": os.path.join(fixtures, "golden_library")}
+        run_pipeline(client=SimulatedSpotifyClient(fixture_data=fixture), config=config,
+                     history_store=HistoryStore(history_path), history_path=history_path,
+                     report_dir=os.path.join(d, "reports"), search_delay=0, interactive=False)
+        with open(history_path, encoding="utf-8") as f:
+            tracks = json.load(f)["tracks"]
+
+    assert "Led Zeppelin|Stairway to Heaven" in tracks
