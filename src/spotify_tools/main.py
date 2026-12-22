@@ -443,7 +443,10 @@ def _run_pipeline(client: SpotifyInterface,
         for uri, count in dupes.items():
             dupe_uris.extend([uri] * count)
         print(f"  Removing {len(dupe_uris)} duplicates...")
-        client.remove_tracks(playlist_id, dupe_uris)
+        abort = getattr(client.remove_tracks(playlist_id, dupe_uris), "abort", None)
+        if abort is not None:
+            print(f"  ERROR: Stopped by a rate limit: {abort}")
+            return status.fail(abort)  # blocked: no further API call
         playlist_uris = client.get_playlist_uris(playlist_id)
         print(f"  Playlist now has {len(playlist_uris)} tracks")
 
@@ -476,22 +479,25 @@ def _run_pipeline(client: SpotifyInterface,
 
     # ── Recovery: re-add history-matched tracks missing from playlist ────
     recovered_list = []
+    run_error = None  # set (even to "") once the run must fail: a rate-limit block (no further API calls), or every search failed
     if plan.to_recover:
         recovery_uris = [r["uri"] for r in plan.to_recover]
         print(f"\n  Recovering {len(recovery_uris)} missing tracks...")
         result = client.add_tracks(playlist_id, recovery_uris)
         for uri in result.succeeded:
             playlist_uris.add(uri)
-        recovered_list = plan.to_recover
+        written = set(result.succeeded)
+        recovered_list = [r for r in plan.to_recover if r["uri"] in written]
+        run_error = getattr(result, "abort", None)
         logging.info(f"  Recovery: {len(result.succeeded)} succeeded, {len(result.failed)} failed")
 
-        if plan.to_search and search_delay > 0:
+        if run_error is None and plan.to_search and search_delay > 0:
             print(f"  Waiting {POST_BULK_DELAY_S}s before searching...")
             time.sleep(POST_BULK_DELAY_S)
 
     # ── Remove tracks not in library ─────────────────────────────────────
     removed_uris = []
-    if plan.to_remove:
+    if plan.to_remove and run_error is None:
         print(f"\n  Removing {len(plan.to_remove)} tracks not in library...")
         result = client.remove_tracks(playlist_id, plan.to_remove)
         # remove_tracks deletes in order in batches and stops at the first failed batch, so the
@@ -499,6 +505,7 @@ def _run_pipeline(client: SpotifyInterface,
         removed_uris = plan.to_remove[:result.removed_count]
         for uri in removed_uris:
             playlist_uris.discard(uri)
+        run_error = getattr(result, "abort", None)
         logging.info(f"  Removed {result.removed_count} tracks")
 
     # ── Stage 3: Search & Match ──────────────────────────────────────────
@@ -510,14 +517,24 @@ def _run_pipeline(client: SpotifyInterface,
     to_add_uris = []
     pending_tracks = {}  # uri -> (key, label, confidence, source_file) - awaiting Spotify confirmation
     history_dirty = False
-    run_error = None  # set (even to "") when the search stage aborted: a rate limit, or every search failed
+    followers = {}  # uri -> [(key, label, source_file)] marked added on the strength of another key's queued upload
     budget_note = ""  # set when the rolling search budget ran out; the run still ends done
     search_start = datetime.now()
     max_searches = _max_searches_per_run()
     searches_done = 0
     owners = _uri_owners(history)  # built once per run; _note_owner keeps it current as ADDED entries are written
 
-    if n > 0:
+    def drop_unwritten(uri: str):
+        """The queued upload of uri did not happen: every key waiting on it is unmatched and not counted as added."""
+        nonlocal added_count
+        pk, pl, _, ps = pending_tracks.pop(uri)
+        for k, label, source in [(pk, pl, ps)] + followers.pop(uri, []):
+            history_store.set_track(history, k, state=UNMATCHED, display=label, source_file=source)
+            added_count -= 1
+            if k in owners.get(uri, []):
+                owners[uri].remove(k)
+
+    if n > 0 and run_error is None:
         status.stage_start("search", total=n)
         print(f"\n[Stage 3/4] Searching Spotify for {n} tracks...")
         logging.info(f"Stage 3: Searching {n} tracks")
@@ -597,6 +614,8 @@ def _run_pipeline(client: SpotifyInterface,
                                             match_confidence=confidence,
                                             source_file=t.get("source_file"))
                     _note_owner(owners, uri, key)
+                    if uri not in playlist_uris:
+                        followers.setdefault(uri, []).append((key, label, t.get("source_file")))
                     logging.debug(f"[DECISION] {label} -> {confidence.upper()} (already in playlist)")
                 else:
                     # Queue for upload - mark added only after Spotify confirms
@@ -666,14 +685,18 @@ def _run_pipeline(client: SpotifyInterface,
                         _note_owner(owners, uri, pk)
                 for uri in result.failed:
                     if uri in pending_tracks:
-                        pk, pl, _, ps = pending_tracks.pop(uri)
-                        history_store.set_track(history, pk, state=UNMATCHED,
-                                                display=pl, source_file=ps)
+                        pl = pending_tracks[uri][1]
+                        drop_unwritten(uri)
                         logging.warning(f"Upload failed for {pl}, marked unmatched for retry")
                 # Save history AFTER successful playlist write
                 history_store.save(history)
                 history_dirty = False
                 to_add_uris = []
+
+                run_error = getattr(result, "abort", None)
+                if run_error is not None:
+                    logging.error(f"Stopping the search stage at {i}/{n}: {run_error}")
+                    break
 
                 if interactive:
                     eta = _eta(search_start, i, n)
@@ -687,7 +710,7 @@ def _run_pipeline(client: SpotifyInterface,
     print(f"\n[Stage 4/4] Finalizing...")
     logging.info(f"Stage 4: Final upload {len(to_add_uris)} tracks")
 
-    if to_add_uris:
+    if to_add_uris and run_error is None:
         logging.info(f"[FINAL] Uploading final batch of {len(to_add_uris)} URIs")
         result = client.add_tracks(playlist_id, to_add_uris)
         logging.info(f"[FINAL] Result: {len(result.succeeded)} succeeded, {len(result.failed)} failed")
@@ -702,18 +725,18 @@ def _run_pipeline(client: SpotifyInterface,
                 history_dirty = True
         for uri in result.failed:
             if uri in pending_tracks:
-                pk, pl, _, ps = pending_tracks.pop(uri)
-                history_store.set_track(history, pk, state=UNMATCHED,
-                                        display=pl, source_file=ps)
+                pl = pending_tracks[uri][1]
+                drop_unwritten(uri)
                 logging.warning(f"Upload failed for {pl}, marked unmatched for retry")
                 history_dirty = True
+        run_error = getattr(result, "abort", None)
 
     # Final history save
     if history_dirty or pending_tracks:
         # Any remaining pending_tracks had no upload result - mark unmatched for safety
-        for uri, (pk, pl, _, ps) in pending_tracks.items():
-            history_store.set_track(history, pk, state=UNMATCHED,
-                                    display=pl, source_file=ps)
+        for uri in list(pending_tracks):
+            pl = pending_tracks[uri][1]
+            drop_unwritten(uri)
             logging.warning(f"Pending track {pl} never confirmed, marked unmatched")
         history_store.save(history)
 

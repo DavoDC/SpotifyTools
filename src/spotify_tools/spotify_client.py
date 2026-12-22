@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import time
+from dataclasses import dataclass
 from datetime import date, datetime
 
 import spotipy
@@ -122,6 +123,18 @@ _call_budget_store: CallBudget | None = None  # RATE-6: every non-search attempt
 
 class RateLimitAbort(RuntimeError):
     """Spotify is throttling hard enough that continuing only extends the block. The caller must stop calling the API."""
+
+
+@dataclass
+class BlockedAddResult(AddResult):
+    """An add cut short by a rate-limit block. abort is the reason; the caller must make no further API calls."""
+    abort: str = ""
+
+
+@dataclass
+class BlockedRemoveResult(RemoveResult):
+    """A removal cut short by a rate-limit block. abort is the reason; the caller must make no further API calls."""
+    abort: str = ""
 
 
 def _budget() -> SearchBudget:
@@ -424,6 +437,7 @@ class RealSpotifyClient(SpotifyInterface):
         plid = self._sp._get_id("playlist", playlist_id)
         succeeded = []
         failed = []
+        abort = None
 
         for i in range(0, len(uris), BATCH_SIZE):
             batch = uris[i:i + BATCH_SIZE]
@@ -436,11 +450,15 @@ class RealSpotifyClient(SpotifyInterface):
                 # A block or used-up budget: stop sending, mark this and every later batch failed (retried next run).
                 failed.extend(uris[i:])
                 logging.error(f"Add stopped, {len(uris) - i} tracks left for next run: {e}")
+                if isinstance(e, RateLimitAbort):
+                    abort = str(e)
                 break
             except Exception as e:
                 failed.extend(batch)
                 logging.error(f"Failed to add batch of {len(batch)} tracks: {e}")
 
+        if abort is not None:
+            return BlockedAddResult(succeeded=succeeded, failed=failed, abort=abort)
         return AddResult(succeeded=succeeded, failed=failed)
 
     def remove_tracks(self, playlist_id: str, uris: list[str]) -> RemoveResult:
@@ -459,6 +477,8 @@ class RealSpotifyClient(SpotifyInterface):
                 logging.info(f"Removed batch of {len(batch)} tracks")
             except Exception as e:
                 logging.error(f"Failed to remove batch: {e}")
+                if isinstance(e, RateLimitAbort):
+                    return BlockedRemoveResult(removed_count=removed, failed=True, abort=str(e))
                 return RemoveResult(removed_count=removed, failed=True)
 
         return RemoveResult(removed_count=removed)
