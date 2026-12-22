@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass
 from datetime import date, datetime
 
+import requests
 import spotipy
 from spotipy.oauth2 import SpotifyOAuth
 
@@ -268,15 +269,15 @@ class RealSpotifyClient(SpotifyInterface):
             cache_path=CACHE_PATH,
             open_browser=True,
         )
-        # retries=0 disables urllib3's internal retry/sleep logic entirely.
-        # urllib3 retries 429 on ANY response with a Retry-After header (via
-        # RETRY_AFTER_STATUS_CODES), sleeping for the UNCAPPED Retry-After
-        # value before our _retry_call ever runs - causing the hang at ~500 tracks.
+        # Pass our own requests.Session: spotipy mounts its urllib3 Retry adapter only on the
+        # session it builds itself, so a supplied session gets no hidden retries. Without this,
+        # urllib3 re-sent 429/5xx and surfaced RetryError as SpotifyException(429) with no headers,
+        # so Retry-After was lost and writes were re-sent.
         # _retry_call handles all retries (429, 5xx, timeout) with a 30s cap.
         self._sp = spotipy.Spotify(
             auth_manager=auth,
             requests_timeout=15,
-            retries=0,
+            requests_session=requests.Session(),
         )
 
     def current_user(self) -> dict:
