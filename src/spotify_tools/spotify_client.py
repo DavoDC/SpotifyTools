@@ -533,6 +533,8 @@ class RealSpotifyClient(SpotifyInterface):
                 logging.info(f"Removed batch of {len(batch)} liked tracks")
             except Exception as e:
                 logging.error(f"Failed to remove liked-tracks batch: {e}")
+                if isinstance(e, RateLimitAbort):
+                    return BlockedRemoveResult(removed_count=removed, failed=True, abort=str(e))
                 return RemoveResult(removed_count=removed, failed=True)
 
         return RemoveResult(removed_count=removed)

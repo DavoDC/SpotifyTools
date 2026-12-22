@@ -32,9 +32,19 @@ def move_liked_to_playlist(client: SpotifyInterface, playlist_name: str = INBOX_
     add_result = client.add_tracks(playlist_id, list(liked))
     errors = [f"failed to add {uri}" for uri in add_result.failed]
 
+    # A blocked add means Spotify is refusing writes: removing from Liked Songs now could lose tracks
+    # that never reached the playlist, so nothing is removed until the next run.
+    add_abort = getattr(add_result, "abort", "")
+    if add_abort:
+        errors.append(f"add blocked: {add_abort}; nothing was removed from Liked Songs")
+        return AcquireResult(playlist_id=playlist_id, playlist_name=playlist_name, errors=errors)
+
     remove_result = client.remove_liked_tracks(add_result.succeeded)
     if remove_result.failed:
         errors.append("remove_liked_tracks reported a batch failure - some tracks may remain in Liked Songs")
+    remove_abort = getattr(remove_result, "abort", "")
+    if remove_abort:
+        errors.append(f"remove blocked: {remove_abort}")
 
     return AcquireResult(
         playlist_id=playlist_id,
