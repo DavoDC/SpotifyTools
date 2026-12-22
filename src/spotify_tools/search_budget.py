@@ -24,8 +24,10 @@ Ledger: data/search_ledger.json holds {"timestamps": [epoch seconds, ...], "fold
 cannot be deleted is never counted twice.
 Cap state: data/cap_state.json holds {"hourly", "daily", "changed_at"}; a
 missing or unusable file means the ceilings apply.
-A missing or corrupt ledger counts as empty. Saves go to a temp file that is
-then os.replace'd over the target, so a crash never leaves a half-written file.
+A missing ledger counts as empty. A corrupt one counts as empty and is saved over. A ledger that
+exists but cannot be read (OSError) is never rewritten: reserve() refuses, and record() saves the
+attempt to a pending file. Saves go to a temp file that is then os.replace'd over the target, so a
+crash never leaves a half-written file.
 
 Locking: more than one process uses these files, so every read and read-modify-write
 takes an OS lock on <file>.lock. The OS frees it when its holder exits or is killed,
@@ -126,6 +128,10 @@ class SearchBudgetExhausted(RuntimeError):
     """The rolling search budget is used up. No search was sent to Spotify."""
 
 
+class _LedgerUnreadable(OSError):
+    """A ledger file exists but cannot be read. Its history is unknown, so it must never be rewritten."""
+
+
 def _cap_from_env(name: str, default: int, hard_max: int) -> int:
     """The ceiling from the env var: clamped to hard_max, or the default when rejected. Warns on either."""
     raw = os.environ.get(name)
@@ -198,7 +204,8 @@ class _RollingLedger:
     """Attempt timestamps in one JSON ledger, with the rolling-window check every budget shares.
 
     A subclass says which windows must hold (_windows) and how far back record() keeps entries.
-    A missing or corrupt ledger counts as empty. A failed save is logged, and the attempt still
+    A missing or corrupt ledger counts as empty; an existing one that cannot be read is never rewritten
+    (reserve refuses, record spills). A failed save is logged, and the attempt still
     counts in memory so the cap holds for the rest of the process.
     """
 
@@ -228,9 +235,12 @@ class _RollingLedger:
         Pending files are read before the ledger: a save replaces the ledger before it deletes what it folded in.
         A pending file the ledger already lists in "folded" is counted once, through the ledger, never again.
         A pending file that cannot be read is neither counted nor listed, so it is not deleted either.
+        Raises _LedgerUnreadable when the ledger exists but cannot be read: its history is unknown.
         """
         loaded = {path: self._read_file(path) for path in pending}
         ledger = self._read_file(self._path)
+        if ledger is None and os.path.exists(self._path):
+            raise _LedgerUnreadable(f"{self._path} exists but cannot be read")
         stamps, already = (ledger[0], ledger[1]) if ledger else ([], [])
         folded = []
         for path in pending:
@@ -269,7 +279,11 @@ class _RollingLedger:
         now = self._now()
         # Locked so a read never holds the file open while another process replaces it.
         with _file_lock(self._path):
-            entries = self._read() + self._unsaved
+            try:
+                entries = self._read() + self._unsaved
+            except _LedgerUnreadable as e:
+                logging.warning(f"Could not read {self.LABEL}: {e}; treating the budget as blocked for an hour")
+                return now + HOUR_S  # unknown history counts as full: the same refusal reserve() makes
         return self._until(entries, now)
 
     def _until(self, entries: list[float], now: float) -> float | None:
@@ -295,7 +309,12 @@ class _RollingLedger:
         """
         with _file_lock(self._path) as held:
             now = self._now()
-            if self._until(self._read() + self._unsaved, now) is not None:
+            try:
+                entries = self._read() + self._unsaved
+            except _LedgerUnreadable as e:
+                logging.warning(f"Could not read {self.LABEL}: {e}; refusing the attempt")
+                return False  # the ledger is left as it is; nothing is recorded and nothing may be sent
+            if self._until(entries, now) is not None:
                 return False
             self._unsaved.append(now)
             self._save(now, held)
@@ -312,19 +331,23 @@ class _RollingLedger:
         """Save the unsaved attempts: into the ledger when its lock is held, else into a pending file."""
         if held:
             pending = self._pending_files()
-            stamps, folded = self._collect(pending)
-            keep = [t for t in stamps + self._unsaved if t > now - self.KEEP_S]
             try:
-                atomic_write_json(self._path, {"timestamps": keep, "folded": folded})
-            except OSError as e:
-                logging.warning(f"Could not save {self.LABEL} {self._path}: {e}")
+                stamps, folded = self._collect(pending)
+            except _LedgerUnreadable as e:
+                logging.warning(f"Could not read {self.LABEL} {self._path}: {e}; saving the attempt beside it")
             else:
-                self._unsaved = []
-                for path in pending:
-                    if os.path.basename(path) in folded:
-                        with contextlib.suppress(OSError):
-                            os.remove(path)  # left behind, it is listed in "folded" and never counted again
-                return
+                keep = [t for t in stamps + self._unsaved if t > now - self.KEEP_S]
+                try:
+                    atomic_write_json(self._path, {"timestamps": keep, "folded": folded})
+                except OSError as e:
+                    logging.warning(f"Could not save {self.LABEL} {self._path}: {e}")
+                else:
+                    self._unsaved = []
+                    for path in pending:
+                        if os.path.basename(path) in folded:
+                            with contextlib.suppress(OSError):
+                                os.remove(path)  # left behind, it is listed in "folded" and never counted again
+                    return
         else:
             logging.warning(f"Could not lock {self.LABEL} {self._path}; saving the attempt beside it")
         try:

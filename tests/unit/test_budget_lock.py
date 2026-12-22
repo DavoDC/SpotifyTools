@@ -261,3 +261,54 @@ def test_a_reservation_whose_ledger_save_fails_is_spilled_before_the_lock_is_fre
     assert sb.SearchBudget(path, now=_clock).reserve()
     assert lock_free == [False]
     assert len(sb.SearchBudget(path, now=_clock)._read()) == 1
+
+
+# -- an existing ledger that cannot be read is never rewritten --
+
+FULL_LEDGER = json.dumps({"timestamps": [NOW - 10], "folded": []})
+
+
+def _unreadable_ledger(tmp_path, monkeypatch):
+    """A ledger file that exists with one attempt in it, and a read of it that fails with OSError."""
+    path = str(tmp_path / "s.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(FULL_LEDGER)
+    real_open = open
+
+    def open_ledger(target, *args, **kwargs):
+        if os.path.abspath(str(target)) == os.path.abspath(path):
+            raise PermissionError("locked by another program")
+        return real_open(target, *args, **kwargs)
+
+    monkeypatch.setattr(sb, "open", open_ledger, raising=False)
+    return path
+
+
+def test_reserve_refuses_when_the_existing_ledger_cannot_be_read_and_leaves_it_alone(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPOTIFY_HOURLY_CAP", "1")
+    path = _unreadable_ledger(tmp_path, monkeypatch)
+    assert sb.SearchBudget(path, now=_clock).reserve() is False
+    monkeypatch.undo()
+    with open(path, "r", encoding="utf-8") as fh:
+        assert fh.read() == FULL_LEDGER
+    assert not [n for n in os.listdir(tmp_path) if n.endswith(".pending")]
+
+
+def test_record_on_an_unreadable_ledger_keeps_the_ledger_and_spills_the_attempt(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPOTIFY_HOURLY_CAP", "1")
+    path = _unreadable_ledger(tmp_path, monkeypatch)
+    sb.SearchBudget(path, now=_clock).record()
+    monkeypatch.undo()
+    with open(path, "r", encoding="utf-8") as fh:
+        assert fh.read() == FULL_LEDGER
+    pending = [n for n in os.listdir(tmp_path) if n.endswith(".pending")]
+    assert len(pending) == 1
+    with open(os.path.join(tmp_path, pending[0]), "r", encoding="utf-8") as fh:
+        assert json.load(fh)["timestamps"] == [NOW]
+
+
+def test_a_missing_ledger_still_counts_as_empty_and_reserve_succeeds(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPOTIFY_HOURLY_CAP", "1")
+    path = str(tmp_path / "s.json")
+    assert sb.SearchBudget(path, now=_clock).reserve() is True
+    assert _stamps(path) == [NOW]
