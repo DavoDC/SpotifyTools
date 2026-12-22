@@ -205,6 +205,22 @@ def test_strict_playlist_tracks_read_raises_on_a_later_page_error():
     assert sp.next_calls == 1
 
 
+def test_find_duplicates_raises_when_a_later_page_cannot_be_read():
+    """A partial scan would miss duplicates on the unread pages, so the error propagates instead of a short dupes dict."""
+    sp = _PagedSp(_status(404))
+    with pytest.raises(spotipy.exceptions.SpotifyException):
+        _client(sp).find_duplicates("pl")
+    assert sp.next_calls == 1
+
+
+def test_playlist_tracks_detailed_raises_when_a_later_page_cannot_be_read():
+    """A partial detailed list must never come back as the whole playlist, so the error propagates."""
+    sp = _PagedSp(_status(404))
+    with pytest.raises(spotipy.exceptions.SpotifyException):
+        _client(sp).get_playlist_tracks_detailed("pl")
+    assert sp.next_calls == 1
+
+
 def test_other_calls_still_retry_a_500():
     """Only the playlist add is exempt: a read that gets a 503 is retried and then succeeds."""
 

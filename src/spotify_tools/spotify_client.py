@@ -115,7 +115,7 @@ ABORT_CONSECUTIVE_429_COLD = 2  # same, but only until one call of this kind has
 BLOCK_LEDGER_PATH = os.path.join(REPO_ROOT, "data", "block_ledger.jsonl")
 _consecutive_429 = 0
 _any_success = False        # True once any _retry_call succeeded in this process
-_search_success = False     # BL-36: True once a search call succeeded; searches use the warm limit only after this
+_search_success = False     # True once a search call succeeded; searches use the warm limit only after this
 _unblock_streak = 0         # RATE-7: consecutive search successes since the last 429; two in a row write unblock after a block
 _search_budget: SearchBudget | None = None  # lazy default; tests replace it
 _call_budget_store: CallBudget | None = None  # RATE-6: every non-search attempt; lazy default, tests replace it
@@ -325,7 +325,7 @@ class RealSpotifyClient(SpotifyInterface):
             logging.debug(f"[SEARCH] ZERO results for {label} (tried strict + fallback)")
 
         if track.get("versioned"):
-            # BL-54: the query above names only the primary artist, so every version of the song looks alike.
+            # The query above names only the primary artist, so every version of the song looks alike.
             # One more query with all the artists lets the remix (or the original) show up in the candidates.
             names = track.get("all_artists") or [raw_artist]
             query = f'{title} {" ".join(names)}'
@@ -491,7 +491,8 @@ class RealSpotifyClient(SpotifyInterface):
         seen: set[str] = set()
         dupes: dict[str, int] = {}
 
-        for page in self._iter_playlist_pages(page, None):
+        # strict: a partial scan would miss duplicates on the unread pages, so a later-page error must raise.
+        for page in self._iter_playlist_pages(page, None, strict=True):
             for item in (page.get("items") or []):
                 track = _get_track_obj(item) if item else None
                 if track and track.get("uri"):
@@ -625,6 +626,7 @@ class RealSpotifyClient(SpotifyInterface):
 
         Separate from get_playlist_tracks (which several callers unpack as a
         plain (artist, title) 2-tuple) so this richer shape never breaks them.
+        Strict: a later-page error raises, so a partial list is never returned as the whole playlist.
         """
         playlist = _retry_call(self._sp, "playlist", playlist_id)
         page = playlist.get("items") or playlist.get("tracks")
@@ -633,7 +635,7 @@ class RealSpotifyClient(SpotifyInterface):
             return []
 
         tracks = []
-        for page in self._iter_playlist_pages(page, "Playlist pagination stopped"):
+        for page in self._iter_playlist_pages(page, "Playlist pagination stopped", strict=True):
             for item in (page.get("items") or []):
                 track = _get_track_obj(item) if item else None
                 if not track or not track.get("id"):
