@@ -525,8 +525,12 @@ class RealSpotifyClient(SpotifyInterface):
         logging.info(f"Created playlist '{name}' ({created['id']})")
         return created["id"]
 
-    def get_playlist_tracks(self, playlist_id: str) -> list[tuple[str, str]]:
-        """Return (artist, title) for every track in a playlist."""
+    def get_playlist_tracks(self, playlist_id: str, strict: bool = False) -> list[tuple[str, str]]:
+        """Return (artist, title) for every track in a playlist.
+
+        strict=True raises when a later page cannot be read, so a partial list is never
+        returned as the whole playlist (the open_playlist cache relies on this).
+        """
         playlist = _retry_call(self._sp, "playlist", playlist_id)
         page = playlist.get("items") or playlist.get("tracks")
         if page is None:
@@ -534,7 +538,7 @@ class RealSpotifyClient(SpotifyInterface):
             return []
 
         tracks = []
-        for page in self._iter_playlist_pages(page, "Playlist pagination stopped"):
+        for page in self._iter_playlist_pages(page, "Playlist pagination stopped", strict=strict):
             for item in (page.get("items") or []):
                 track = _get_track_obj(item) if item else None
                 if not track or not track.get("id"):

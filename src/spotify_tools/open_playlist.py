@@ -110,7 +110,8 @@ def main():
             sys.exit(1)
 
         client = RealSpotifyClient(config)
-        tracks = client.get_playlist_tracks(playlist_id)
+        # strict: a partial read raises here, so the partial list is never cached and served later.
+        tracks = client.get_playlist_tracks(playlist_id, strict=True)
         if not tracks:
             logger.error("No tracks found")
             sys.exit(1)

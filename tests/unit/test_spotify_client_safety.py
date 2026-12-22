@@ -127,6 +127,14 @@ def test_playlist_tracks_read_keeps_the_partial_result_on_a_later_page_error():
     assert sp.next_calls == 1
 
 
+def test_strict_playlist_tracks_read_raises_on_a_later_page_error():
+    """The open_playlist path reads strictly, so a partial track list raises and nothing gets cached."""
+    sp = _PagedSp(_status(404))
+    with pytest.raises(spotipy.exceptions.SpotifyException):
+        _client(sp).get_playlist_tracks("pl", strict=True)
+    assert sp.next_calls == 1
+
+
 def test_other_calls_still_retry_a_500():
     """Only the playlist add is exempt: a read that gets a 503 is retried and then succeeds."""
 

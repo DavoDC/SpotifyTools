@@ -1,11 +1,37 @@
 """Tests for src/spotify_tools/open_playlist.py: playlist helpers only."""
 
+import pytest
+
 from spotify_tools import open_playlist
 from spotify_tools.open_playlist import (
     build_search_url,
     extract_playlist_id,
     format_track_lines,
 )
+
+
+def test_main_caches_nothing_when_the_track_read_is_partial(monkeypatch):
+    """A later-page failure must not write a partial track list to the cache."""
+    saved = []
+
+    class _Client:
+        def __init__(self, config):
+            pass
+
+        def get_playlist_tracks(self, playlist_id, strict=False):
+            if strict:
+                raise RuntimeError("later page failed")
+            return [("Akon", "Alpha")]  # the old non-strict walk: a partial list, no error
+
+    monkeypatch.setattr(open_playlist, "RealSpotifyClient", _Client)
+    monkeypatch.setattr(open_playlist, "load_config", lambda path: {"id": "x"})
+    monkeypatch.setattr(open_playlist, "_load_cache", lambda playlist_id: None)
+    monkeypatch.setattr(open_playlist, "_save_cache", lambda playlist_id, tracks: saved.append(tracks))
+    monkeypatch.setattr("builtins.input", lambda prompt="": "EXAMPLEPLAYLISTID0000")
+
+    with pytest.raises(RuntimeError):
+        open_playlist.main()
+    assert saved == []
 
 
 def test_format_track_lines_sorts_by_primary_artist_then_title():
