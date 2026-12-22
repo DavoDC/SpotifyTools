@@ -127,6 +127,19 @@ def test_load_falls_back_to_backup_on_corruption():
     assert "Eminem|Lose Yourself" in result["tracks"]
 
 
+def test_load_falls_back_to_backup_when_primary_not_utf8(tmp_path):
+    path = str(tmp_path / "history.json")
+    with open(path, "wb") as f:
+        f.write(b"\xff\xfe\x00{\x80 not utf-8")
+    with open(path + ".bak", "w", encoding="utf-8") as f:
+        json.dump(_v2_history(), f)
+
+    result = HistoryStore(path).load()
+
+    assert result["version"] == CURRENT_VERSION
+    assert "Eminem|Lose Yourself" in result["tracks"]
+
+
 def test_load_returns_empty_when_both_corrupt():
     path = _tmp_path()
     backup_path = path + ".bak"

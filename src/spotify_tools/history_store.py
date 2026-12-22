@@ -126,7 +126,7 @@ class HistoryStore:
                 logging.warning(f"History file is not a dict: {path}")
                 return None
             return data
-        except (json.JSONDecodeError, OSError) as e:
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
             logging.warning(f"Failed to load {path}: {e}")
             return None
 
