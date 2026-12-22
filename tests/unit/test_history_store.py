@@ -108,6 +108,44 @@ def test_load_migrates_v1_unmatched():
     assert entry["spotify_id"] is None
 
 
+def test_load_keeps_entries_of_versionless_v2_file():
+    """A file with "tracks" but no "version" is v2 missing its key: keep every entry."""
+    path = _tmp_path()
+    tracks = _v2_history()["tracks"]
+    with open(path, "w") as f:
+        json.dump({"tracks": tracks}, f)
+
+    result = HistoryStore(path).load()
+
+    assert result["version"] == CURRENT_VERSION
+    assert result["tracks"] == tracks
+
+
+def test_load_versionless_v2_keeps_bare_entry():
+    path = _tmp_path()
+    with open(path, "w") as f:
+        json.dump({"tracks": {"Band|Song": {"state": "added", "spotify_uri": "spotify:track:1"}}}, f)
+
+    result = HistoryStore(path).load()
+
+    assert result["tracks"] == {"Band|Song": {"state": "added", "spotify_uri": "spotify:track:1"}}
+
+
+def test_load_versionless_v1_track_keyed_tracks_still_migrates():
+    """v1 entries hold string fields, so a "tracks" key with string values is still v1, not the v2 shape."""
+    path = _tmp_path()
+    v1 = {"tracks": {"state": "added", "track": "Band - Tracks", "spotify_uri": "spotify:track:9",
+                     "decided_at": "2026-03-10T15:00:00"}}
+    with open(path, "w") as f:
+        json.dump(v1, f)
+
+    result = HistoryStore(path).load()
+
+    assert result["version"] == CURRENT_VERSION
+    assert result["tracks"]["tracks"]["spotify_id"] == "9"
+    assert result["tracks"]["tracks"]["display"] == "Band - Tracks"
+
+
 def test_load_falls_back_to_backup_on_corruption():
     path = _tmp_path()
     backup_path = path + ".bak"

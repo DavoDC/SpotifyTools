@@ -31,6 +31,17 @@ from spotify_tools.spotify_interface import track_id_from_uri
 CURRENT_VERSION = 2
 
 
+def _is_versionless_v2(data: dict) -> bool:
+    """True when a file without "version" is v2 missing its key.
+
+    v2 "tracks" is a dict of entry dicts. v1 entries are flat dicts of string fields, so a v1 track
+    literally keyed "tracks" (value holds strings, not dicts) still reads as v1. Known gap: an empty
+    "tracks": {} counts as v2, so a v1 file with one track keyed "tracks" set to {} is not migrated.
+    """
+    tracks = data.get("tracks")
+    return isinstance(tracks, dict) and all(isinstance(v, dict) for v in tracks.values())
+
+
 class HistoryStore:
     """Thread-safe history manager with atomic writes and backup recovery."""
 
@@ -50,9 +61,12 @@ class HistoryStore:
                 logging.info("No history found, starting fresh")
                 return {"version": CURRENT_VERSION, "tracks": {}}
 
-        # Migrate v1 → v2 if needed
+        # Versionless: either v2 missing its key (keep entries) or v1 (migrate)
         if "version" not in data:
-            data = self._migrate_v1(data)
+            if _is_versionless_v2(data):
+                data = {"version": CURRENT_VERSION, "tracks": data["tracks"]}
+            else:
+                data = self._migrate_v1(data)
 
         return data
 
