@@ -68,7 +68,7 @@ def _load_csv(path: str, problems: list[str] | None = None) -> list[dict]:
     tracks = []
     try:
         with open(path, encoding="utf-8-sig", newline="") as fh:
-            reader = csv.DictReader(fh)
+            reader = csv.DictReader(fh, strict=True)
             headers = {_key(h) for h in (reader.fieldnames or [])}
             if not {"artist", "title"} <= headers:
                 print(f"  [WARN] {name}: header row must include artist and title columns")
