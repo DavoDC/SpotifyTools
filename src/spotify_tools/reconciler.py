@@ -52,6 +52,8 @@ def reconcile(library_tracks: list[dict],
     desired_uris = set()
     # Keys already queued for search: duplicate files sharing a key search once, not once per file
     queued_keys: set[str] = set()
+    # URIs already in plan.to_recover: set membership keeps the dedupe O(1) per library file
+    recovered_uris: set[str] = set()
 
     for track in library_tracks:
         key = track_key_fn(track)
@@ -80,10 +82,11 @@ def reconcile(library_tracks: list[dict],
 
             if uri in playlist_uris:
                 plan.skipped_synced += 1
-            elif any(r["uri"] == uri for r in plan.to_recover):
+            elif uri in recovered_uris:
                 pass  # a second library file with the same key: one add only, a double add is a playlist duplicate
             else:
                 # In history but missing from playlist - recovery
+                recovered_uris.add(uri)
                 plan.to_recover.append({
                     "key": key,
                     "uri": uri,
