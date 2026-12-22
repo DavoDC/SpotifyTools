@@ -3,13 +3,21 @@ import os
 from typing import Optional
 
 
+_ASCII_DIGITS = frozenset("0123456789")
+
+
+def _is_ascii_digits(s: str) -> bool:
+    # str.isdigit() also accepts superscripts and other Unicode digits that int() rejects
+    return bool(s) and all(c in _ASCII_DIGITS for c in s)
+
+
 def parse_length_ms(text: Optional[str]) -> Optional[int]:
     """Whole milliseconds from a .NET TimeSpan "HH:MM:SS(.fraction)" string, or None when missing or unparsable."""
     if not text:
         return None
     hms, _, frac = text.strip().partition(".")
     parts = hms.split(":")
-    if len(parts) != 3 or not all(p.isdigit() for p in parts) or (frac and not frac.isdigit()):
+    if len(parts) != 3 or not all(_is_ascii_digits(p) for p in parts) or (frac and not _is_ascii_digits(frac)):
         return None
     h, m, s = (int(p) for p in parts)
     ms = int((frac + "000")[:3]) if frac else 0

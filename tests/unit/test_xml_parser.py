@@ -147,3 +147,34 @@ def test_parse_track_reads_length_as_duration_ms():
     root = ET.fromstring(xml)
     track = parse_track(root)
     assert track["duration_ms"] == 180000
+
+
+# non-ASCII digits: str.isdigit() accepts them but int() may not, so they must be rejected
+
+def test_parse_length_ms_superscript_seconds_is_none():
+    assert parse_length_ms("00:00:\u00b2") is None
+
+def test_parse_length_ms_arabic_indic_digit_is_none():
+    assert parse_length_ms("00:00:\u0661") is None
+
+def test_parse_length_ms_arabic_indic_hours_is_none():
+    assert parse_length_ms("\u0661\u0662:00:00") is None
+
+def test_parse_length_ms_superscript_fraction_is_none():
+    assert parse_length_ms("00:00:01.\u00b2") is None
+
+
+def test_parse_library_bad_length_keeps_other_tracks(tmp_path):
+    # one track with a superscript length must not abort the whole library read
+    good_a = "<Track><Title>Good A</Title><Length>00:03:00.0000000</Length></Track>"
+    bad = "<Track><Title>Bad</Title><Length>00:00:\u00b2</Length></Track>"
+    good_b = "<Track><Title>Good B</Title><Length>00:01:00.0000000</Length></Track>"
+    (tmp_path / "a.xml").write_text(good_a, encoding="utf-8")
+    (tmp_path / "bad.xml").write_text(bad, encoding="utf-8")
+    (tmp_path / "b.xml").write_text(good_b, encoding="utf-8")
+    tracks = parse_library(str(tmp_path))
+    by_title = {t["title"]: t for t in tracks}
+    assert set(by_title) == {"Good A", "Bad", "Good B"}
+    assert by_title["Good A"]["duration_ms"] == 180000
+    assert by_title["Good B"]["duration_ms"] == 60000
+    assert by_title["Bad"]["duration_ms"] is None
