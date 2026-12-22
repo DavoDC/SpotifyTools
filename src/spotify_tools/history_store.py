@@ -62,14 +62,20 @@ class HistoryStore:
         self._backup_path = path + ".bak"
         self._temp_path = path + ".tmp"
 
-    def load(self) -> dict:
-        """Load history with fallback to backup on corruption."""
+    def load(self, problems: list[str] | None = None) -> dict:
+        """Load history with fallback to backup on corruption.
+
+        Pass a list as problems to learn when the result is empty only because history files exist but
+        cannot be read (partial input). A true first run (no history or backup file) reports nothing.
+        """
         data = self._try_load(self.path)
         if data is None:
             data = self._try_load(self._backup_path)
             if data is not None:
                 logging.warning("Primary history corrupt/missing, loaded backup")
             else:
+                if problems is not None and (os.path.exists(self.path) or os.path.exists(self._backup_path)):
+                    problems.append("history.json and its backup could not be read, so the history is empty")
                 logging.info("No history found, starting fresh")
                 return {"version": CURRENT_VERSION, "tracks": {}}
 

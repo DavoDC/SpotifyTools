@@ -382,8 +382,10 @@ def _run_pipeline(client: SpotifyInterface,
                   dry_run: bool = False) -> dict:
     start = datetime.now()
 
-    # Load history + create backup
-    history = history_store.load()
+    # Load history + create backup. sync_problems collects every reason this run's input is partial or
+    # a removal did not finish; any entry means no playlist removals are queued this run.
+    sync_problems: list[str] = []
+    history = history_store.load(sync_problems)
     history_store.create_backup()
 
     # ── Stage 1: Parse library ───────────────────────────────────────────
@@ -392,7 +394,7 @@ def _run_pipeline(client: SpotifyInterface,
     logging.info("Stage 1: Parsing XML library")
     try:
         library_path = resolve_library_path(config)
-        tracks = load_tracks(library_path)
+        tracks = load_tracks(library_path, sync_problems)
     except Exception as e:
         logging.error(f"Failed to parse library: {e}")
         print(f"  ERROR: Could not read the music library: {e}")
@@ -443,15 +445,24 @@ def _run_pipeline(client: SpotifyInterface,
         for uri, count in dupes.items():
             dupe_uris.extend([uri] * count)
         print(f"  Removing {len(dupe_uris)} duplicates...")
-        abort = getattr(client.remove_tracks(playlist_id, dupe_uris), "abort", None)
+        dedupe = client.remove_tracks(playlist_id, dupe_uris)
+        abort = getattr(dedupe, "abort", None)
         if abort is not None:
             print(f"  ERROR: Stopped by a rate limit: {abort}")
             return status.fail(abort)  # blocked: no further API call
+        if getattr(dedupe, "failed", False):
+            print("  WARNING: The duplicate removal failed, so the duplicates were not confirmed removed.")
+            sync_problems.append("the duplicate removal did not finish")
         playlist_uris = client.get_playlist_uris(playlist_id)
         print(f"  Playlist now has {len(playlist_uris)} tracks")
 
     # Compute reconciliation plan
     plan = reconcile(tracks, history, playlist_uris, track_key)
+    if sync_problems:
+        print("\n  WARNING: Skipping playlist removals this run, because the input was incomplete:")
+        for problem in sync_problems:
+            print(f"    - {problem}")
+        plan.to_remove = []  # search and add still run
 
     print(f"\n  Sync plan:")
     print(f"    {plan.skipped_synced:>5}  already in sync")

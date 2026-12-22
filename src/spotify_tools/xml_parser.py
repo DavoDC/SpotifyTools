@@ -43,7 +43,8 @@ def parse_track(root: ET.Element) -> dict:
     }
 
 
-def parse_library(path: str) -> list[dict]:
+def parse_library(path: str, problems: list[str] | None = None) -> list[dict]:
+    """Parse every .xml under path. Pass a list as problems to learn which files were skipped (partial input)."""
     tracks = []
     for root_dir, _, files in os.walk(path):
         for filename in files:
@@ -57,4 +58,6 @@ def parse_library(path: str) -> list[dict]:
                 tracks.append(track)
             except ET.ParseError as e:
                 print(f"  [WARN] Failed to parse {filename}: {e}")
+                if problems is not None:
+                    problems.append(f"{filename} could not be parsed, so its tracks are missing")
     return tracks

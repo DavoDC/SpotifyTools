@@ -12,17 +12,20 @@ import os
 from spotify_tools.xml_parser import parse_library
 
 
-def load_tracks(path: str) -> list[dict]:
-    """Directory: parse_library unchanged. .json: a list of objects. .csv: a header row then one track per row."""
+def load_tracks(path: str, problems: list[str] | None = None) -> list[dict]:
+    """Directory: parse_library unchanged. .json: a list of objects. .csv: a header row then one track per row.
+
+    Pass a list as problems to learn when the result is partial (a file was skipped or a read stopped early).
+    """
     if os.path.isdir(path):
-        return parse_library(path)
+        return parse_library(path, problems)
     ext = os.path.splitext(path)[1].lower()
     if ext == ".json":
         return _load_json(path)
     if ext == ".csv":
-        return _load_csv(path)
+        return _load_csv(path, problems)
     if not os.path.exists(path):  # a missing library folder reports no tracks, as before
-        return parse_library(path)
+        return parse_library(path, problems)
     raise ValueError(f"Unsupported track list {os.path.basename(path)}: expected a directory, .json or .csv")
 
 
@@ -50,7 +53,7 @@ def _load_json(path: str) -> list[dict]:
     return tracks
 
 
-def _load_csv(path: str) -> list[dict]:
+def _load_csv(path: str, problems: list[str] | None = None) -> list[dict]:
     name = os.path.basename(path)
     tracks = []
     try:
@@ -69,6 +72,8 @@ def _load_csv(path: str) -> list[dict]:
                     tracks.append(track)
     except (csv.Error, ValueError) as e:
         print(f"  [WARN] Stopped reading {name}: {e}")
+        if problems is not None:
+            problems.append(f"{name} stopped reading early at an error, so the rest of its tracks are missing")
     return tracks
 
 
