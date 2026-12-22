@@ -14,7 +14,7 @@ from datetime import datetime
 # is importable even when this script isn't launched from inside src/.
 SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SRC_DIR)
-from spotify_tools.spotify_client import RealSpotifyClient, _retry_call
+from spotify_tools.spotify_client import RealSpotifyClient, RateLimitAbort, _retry_call
 from spotify_tools.paths import REPO_ROOT
 from spotify_tools.log_filter import scrub
 
@@ -36,44 +36,24 @@ def out(msg=""):
 
 
 def check(label, fn):
-    """Run fn(), log result. Returns value on success, None on failure."""
+    """Run fn(), log result. Returns value on success, None on failure.
+
+    RateLimitAbort is logged and re-raised: the Spotify block applies to the
+    whole run, so later checks must not keep sending requests into it.
+    """
     try:
         result = fn()
         out(f"     OK: {result}")
         return result
+    except RateLimitAbort as e:
+        out(f"     RATE LIMITED: {e}")
+        raise
     except Exception as e:
         out(f"     FAIL: {e}")
         return None
 
 
-def _run_diagnostics():
-    """Runs the full live Spotify diagnostic (real network calls, real config).
-
-    Deliberately gated behind `if __name__ == "__main__":` below - this file is
-    a script, not a safely importable module. Importing spotify_tools.diagnose
-    (e.g. from a test) must never trigger a live API call or an OAuth prompt;
-    that was possible before this guard existed (found 2026-09-04 while adding
-    a path-resolution regression test that imported this module and nearly hit
-    the real Spotify config/account).
-    """
-    out(f"=== Spotify Diagnostics ({datetime.now().strftime('%Y-%m-%d %H:%M:%S')}) ===")
-
-    try:
-        with open(CONFIG_PATH) as f:
-            config = json.load(f)
-    except Exception as e:
-        out(f"FATAL: Could not load config: {e}")
-        sys.exit(1)
-
-    try:
-        client = RealSpotifyClient(config)
-        sp = client._sp
-    except Exception as e:
-        out(f"FATAL: Could not create Spotify client: {e}")
-        sys.exit(1)
-
-    playlist_id = config.get("spotify_playlist_id", "MISSING")
-
+def _run_checks(sp, playlist_id):
     # 1. Auth
     out("\n[1] Auth check")
     def check_current_user():
@@ -128,6 +108,40 @@ def _run_diagnostics():
             raise Exception(f"Playlist owner ({owner}) != authenticated user ({current})")
         return f"Owner matches authenticated user ({current})"
     check("add_endpoint", check_add_endpoint)
+
+
+def _run_diagnostics():
+    """Runs the full live Spotify diagnostic (real network calls, real config).
+
+    Deliberately gated behind `if __name__ == "__main__":` below - this file is
+    a script, not a safely importable module. Importing spotify_tools.diagnose
+    (e.g. from a test) must never trigger a live API call or an OAuth prompt;
+    that was possible before this guard existed (found 2026-09-04 while adding
+    a path-resolution regression test that imported this module and nearly hit
+    the real Spotify config/account).
+    """
+    out(f"=== Spotify Diagnostics ({datetime.now().strftime('%Y-%m-%d %H:%M:%S')}) ===")
+
+    try:
+        with open(CONFIG_PATH) as f:
+            config = json.load(f)
+    except Exception as e:
+        out(f"FATAL: Could not load config: {e}")
+        sys.exit(1)
+
+    try:
+        client = RealSpotifyClient(config)
+        sp = client._sp
+    except Exception as e:
+        out(f"FATAL: Could not create Spotify client: {e}")
+        sys.exit(1)
+
+    playlist_id = config.get("spotify_playlist_id", "MISSING")
+
+    try:
+        _run_checks(sp, playlist_id)
+    except RateLimitAbort:
+        out("\nStopped early: Spotify rate limit. No further Spotify calls were made this run.")
 
     out(f"\nLog: {LOG_FILE}")
 
