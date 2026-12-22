@@ -373,6 +373,68 @@ def test_real_client_search_versioned_query_skips_none_items():
     assert sorted(r["uri"] for r in results) == ["spotify:track:a", "spotify:track:b"]
 
 
+def _playlist_list(items):
+    return {"items": items, "next": None}
+
+
+def test_get_or_create_skips_a_same_named_playlist_owned_by_someone_else():
+    client = _mock_real_client()
+    client._sp.current_user_playlists.return_value = _playlist_list([
+        {"id": "theirs", "name": "Inbox", "owner": {"id": "them"}, "collaborative": False},
+        {"id": "mine", "name": "Inbox", "owner": {"id": "me"}, "collaborative": False},
+    ])
+    client._sp.current_user.return_value = {"id": "me"}
+
+    assert client.get_or_create_playlist("Inbox") == "mine"
+    assert client._sp.current_user.call_count == 1
+
+
+def test_get_or_create_reuses_a_collaborative_playlist_owned_by_someone_else():
+    client = _mock_real_client()
+    client._sp.current_user_playlists.return_value = _playlist_list([
+        {"id": "collab", "name": "Inbox", "owner": {"id": "them"}, "collaborative": True},
+    ])
+
+    assert client.get_or_create_playlist("Inbox") == "collab"
+    assert client._sp.current_user.call_count == 0
+
+
+def test_get_or_create_reuses_a_same_named_item_without_owner_data():
+    client = _mock_real_client()
+    client._sp.current_user_playlists.return_value = _playlist_list([
+        {"id": "plain", "name": "Inbox"},
+    ])
+
+    assert client.get_or_create_playlist("Inbox") == "plain"
+    assert client._sp.current_user.call_count == 0
+
+
+def test_get_or_create_creates_when_every_match_is_foreign_and_fetches_the_user_once():
+    client = _mock_real_client()
+    client._sp.current_user_playlists.return_value = _playlist_list([
+        {"id": "theirs", "name": "Inbox", "owner": {"id": "them"}, "collaborative": False},
+        {"id": "theirs2", "name": "Inbox", "owner": {"id": "them"}, "collaborative": False},
+    ])
+    client._sp.current_user.return_value = {"id": "me"}
+    client._sp.user_playlist_create.return_value = {"id": "new"}
+
+    assert client.get_or_create_playlist("Inbox") == "new"
+    assert client._sp.current_user.call_count == 1
+    client._sp.user_playlist_create.assert_called_once_with("me", "Inbox", public=False)
+
+
+def test_get_or_create_creates_without_a_name_match_and_fetches_the_user_once():
+    client = _mock_real_client()
+    client._sp.current_user_playlists.return_value = _playlist_list([
+        {"id": "other", "name": "Unrelated", "owner": {"id": "them"}},
+    ])
+    client._sp.current_user.return_value = {"id": "me"}
+    client._sp.user_playlist_create.return_value = {"id": "new"}
+
+    assert client.get_or_create_playlist("Inbox") == "new"
+    assert client._sp.current_user.call_count == 1
+
+
 def test_real_client_get_playlist_uris_new_format():
     client = _mock_real_client()
     client._sp.playlist.return_value = {"items": playlist_page(["id1", "id2"])}

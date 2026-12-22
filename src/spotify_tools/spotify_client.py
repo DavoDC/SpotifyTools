@@ -528,19 +528,31 @@ class RealSpotifyClient(SpotifyInterface):
         return RemoveResult(removed_count=removed)
 
     def get_or_create_playlist(self, name: str) -> str:
+        # A same-named playlist owned by someone else is not ours to write to, unless it is collaborative.
+        # The current user id is fetched at most once, and only when a name matches.
+        user_id = None
         offset = 0
         while True:
             page = _retry_call(self._sp, "current_user_playlists", limit=50, offset=offset)
             items = page.get("items") or []
             for pl in items:
-                if pl.get("name") == name:
-                    logging.info(f"Reusing existing playlist '{name}' ({pl['id']})")
-                    return pl["id"]
+                if pl.get("name") != name:
+                    continue
+                owner_id = (pl.get("owner") or {}).get("id")
+                if owner_id and not pl.get("collaborative"):
+                    if user_id is None:
+                        user_id = _retry_call(self._sp, "current_user")["id"]
+                    if owner_id != user_id:
+                        logging.info(f"Skipping playlist '{name}' ({pl['id']}): owned by another user")
+                        continue
+                logging.info(f"Reusing existing playlist '{name}' ({pl['id']})")
+                return pl["id"]
             if not page.get("next"):
                 break
             offset += 50
 
-        user_id = _retry_call(self._sp, "current_user")["id"]
+        if user_id is None:
+            user_id = _retry_call(self._sp, "current_user")["id"]
         created = _retry_call(self._sp, "user_playlist_create", user_id, name, public=False)
         logging.info(f"Created playlist '{name}' ({created['id']})")
         return created["id"]
