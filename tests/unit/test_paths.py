@@ -48,6 +48,38 @@ def test_spotify_tools_root_env_var_overrides_default(tmp_path):
         assert paths_module.REPO_ROOT == original_root
 
 
+def _reload_with_env_root(value):
+    """Reload paths with SPOTIFY_TOOLS_ROOT set to `value`, then restore env and module (see the test above)."""
+    import spotify_tools.paths as paths_module
+    default_root = paths_module.REPO_ROOT
+    had_value = "SPOTIFY_TOOLS_ROOT" in os.environ
+    previous = os.environ.get("SPOTIFY_TOOLS_ROOT")
+    os.environ["SPOTIFY_TOOLS_ROOT"] = value
+    try:
+        importlib.reload(paths_module)
+        return paths_module.REPO_ROOT, default_root
+    finally:
+        if had_value:
+            os.environ["SPOTIFY_TOOLS_ROOT"] = previous
+        else:
+            del os.environ["SPOTIFY_TOOLS_ROOT"]
+        importlib.reload(paths_module)
+
+
+def test_empty_spotify_tools_root_means_unset_and_uses_default():
+    """Regression: an empty SPOTIFY_TOOLS_ROOT gave REPO_ROOT == "", so ledgers landed in the current directory."""
+    root, default_root = _reload_with_env_root("")
+    assert root == default_root
+    assert root != ""
+
+
+def test_relative_spotify_tools_root_is_made_absolute():
+    """Regression: a relative SPOTIFY_TOOLS_ROOT stayed relative, so data paths moved with the current directory."""
+    root, _ = _reload_with_env_root(os.path.join("relative", "data_root"))
+    assert os.path.isabs(root), root
+    assert root == os.path.abspath(os.path.join("relative", "data_root"))
+
+
 def test_cache_path_resolves_under_repo_root_not_src():
     """Regression: spotify_client.CACHE_PATH used its own 2-dirname BASE_DIR,
     landing in <repo>/src/data/.cache instead of <repo>/data/.cache."""

@@ -17,7 +17,8 @@ the offset from its own __file__ - every other module just imports the
 already-resolved constant, so a future move only requires updating this file.
 
 Resolution order:
-1. SPOTIFY_TOOLS_ROOT env var, if set - lets a caller or a test point at a specific location explicitly.
+1. SPOTIFY_TOOLS_ROOT env var, if set and non-empty - lets a caller or a test point at a specific location explicitly.
+   A relative value is made absolute against the current directory at import time, so it cannot drift.
 2. This file's own location: paths.py lives at <repo>/src/spotify_tools/paths.py,
    so three dirname() calls from here always lands at <repo>.
 """
@@ -25,4 +26,7 @@ import os
 
 _THIS_FILE_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-REPO_ROOT = os.environ.get("SPOTIFY_TOOLS_ROOT", _THIS_FILE_ROOT)
+_ENV_ROOT = os.environ.get("SPOTIFY_TOOLS_ROOT", "").strip()
+
+# Empty means unset (an empty value used to become "" and write ledgers into the current directory).
+REPO_ROOT = os.path.abspath(_ENV_ROOT) if _ENV_ROOT else _THIS_FILE_ROOT
