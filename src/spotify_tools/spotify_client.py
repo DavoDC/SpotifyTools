@@ -554,7 +554,7 @@ class RealSpotifyClient(SpotifyInterface):
             page = _retry_call(self._sp, "current_user_playlists", limit=50, offset=offset)
             items = page.get("items") or []
             for pl in items:
-                if pl.get("name") != name:
+                if not pl or pl.get("name") != name:  # Spotify can return a null in place of a playlist
                     continue
                 owner_id = (pl.get("owner") or {}).get("id")
                 if not owner_id:

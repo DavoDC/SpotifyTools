@@ -460,6 +460,12 @@ def test_get_or_create_creates_when_every_match_is_foreign_and_fetches_the_user_
     client._sp.user_playlist_create.assert_called_once_with("me", "Inbox", public=False)
 
 
+def test_get_or_create_skips_null_items_on_a_page():
+    client = _mock_real_client()
+    client._sp.current_user_playlists.return_value = _playlist_list([None, {"id": "pl1", "name": "Inbox"}])
+    assert client.get_or_create_playlist("Inbox") == "pl1"
+
+
 def test_get_or_create_creates_without_a_name_match_and_fetches_the_user_once():
     client = _mock_real_client()
     client._sp.current_user_playlists.return_value = _playlist_list([
