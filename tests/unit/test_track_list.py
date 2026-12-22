@@ -159,3 +159,9 @@ def test_unsupported_file_extension_raises(tmp_path):
     path = _write(tmp_path, "tracks.txt", "artist,title\nA,B\n")
     with pytest.raises(ValueError):
         load_tracks(path)
+
+
+def test_missing_path_without_list_extension_delegates_to_parse_library(tmp_path):
+    missing = str(tmp_path / "no_such_library")
+    assert not os.path.exists(missing)
+    assert load_tracks(missing) == parse_library(missing) == []

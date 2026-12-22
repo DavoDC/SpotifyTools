@@ -376,7 +376,7 @@ def _run_pipeline(client: SpotifyInterface,
         tracks = load_tracks(library_path)
     except Exception as e:
         logging.error(f"Failed to parse library: {e}")
-        print(f"  ERROR: Could not read AudioMirror library: {e}")
+        print(f"  ERROR: Could not read the music library: {e}")
         return status.fail(str(e))
 
     if not tracks:

@@ -21,6 +21,8 @@ def load_tracks(path: str) -> list[dict]:
         return _load_json(path)
     if ext == ".csv":
         return _load_csv(path)
+    if not os.path.exists(path):  # a missing library folder reports no tracks, as before
+        return parse_library(path)
     raise ValueError(f"Unsupported track list {os.path.basename(path)}: expected a directory, .json or .csv")
 
 
