@@ -344,6 +344,35 @@ def test_real_client_search_fallback():
     assert client._sp.search.call_count == 2
 
 
+def test_real_client_search_skips_none_items_and_defaults_missing_artist_names():
+    """A null search item or an artist dict without a name must not crash the whole track."""
+    client = _mock_real_client()
+    track = {"primary_artist": "Eminem", "title": "Lose Yourself", "album": "8 Mile"}
+    client._sp.search.return_value = {"tracks": {"items": [
+        None,
+        {"id": "x", "uri": "spotify:track:x", "name": "Lose Yourself",
+         "artists": [{"id": "a1"}, None], "album": {"name": "8 Mile"}},
+    ]}}
+
+    results = client.search_track(track)
+    assert len(results) == 1
+    assert results[0]["uri"] == "spotify:track:x"
+    assert results[0]["artists"] == [""]
+
+
+def test_real_client_search_versioned_query_skips_none_items():
+    client = _mock_real_client()
+    track = {"primary_artist": "Eminem", "title": "Lose Yourself", "album": "8 Mile",
+             "versioned": True, "all_artists": ["Eminem"]}
+    client._sp.search.side_effect = [
+        search_response([sp_track("Lose Yourself", "Eminem", "8 Mile", uri="spotify:track:a", track_id="a")]),
+        {"tracks": {"items": [None, sp_track("Lose Yourself", "Eminem", "8 Mile", uri="spotify:track:b", track_id="b")]}},
+    ]
+
+    results = client.search_track(track)
+    assert sorted(r["uri"] for r in results) == ["spotify:track:a", "spotify:track:b"]
+
+
 def test_real_client_get_playlist_uris_new_format():
     client = _mock_real_client()
     client._sp.playlist.return_value = {"items": playlist_page(["id1", "id2"])}

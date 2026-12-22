@@ -52,6 +52,17 @@ def _broad_none_fresh(track: dict, today: date | None = None) -> bool:
     return ((today or date.today()) - when).days < BROAD_NONE_EXPIRY_DAYS
 
 
+def _search_items(results: dict) -> list[dict]:
+    """Search hits with null entries dropped: Spotify can return a null in place of a track."""
+    return [i for i in (results.get("tracks") or {}).get("items") or [] if i]
+
+
+def _with_artist_names(item: dict) -> dict:
+    """Copy of a search hit whose artists are all dicts with a name (default "") and no null entries."""
+    artists = [{**a, "name": a.get("name") or ""} for a in item.get("artists") or [] if a]
+    return {**item, "artists": artists}
+
+
 def _get_track_obj(item: dict) -> dict | None:
     """Extract track object from playlist item, handling both API formats.
 
@@ -273,7 +284,7 @@ class RealSpotifyClient(SpotifyInterface):
         query = search_query(raw_artist, raw_title)
         logging.debug(f"[SEARCH] query={query}")
         results = _retry_call(self._sp, "search", q=query, type="track", limit=5)
-        items = results.get("tracks", {}).get("items", [])
+        items = _search_items(results)
         logging.debug(f"[SEARCH] strict: {len(items)} results")
 
         time.sleep(QUERY_PAUSE_S)
@@ -286,7 +297,7 @@ class RealSpotifyClient(SpotifyInterface):
             else:
                 logging.debug(f"[SEARCH] fallback query={query}")
                 results = _retry_call(self._sp, "search", q=query, type="track", limit=5)
-                items = results.get("tracks", {}).get("items", [])
+                items = _search_items(results)
                 used_fallback = True
                 logging.debug(f"[SEARCH] fallback: {len(items)} results")
                 time.sleep(QUERY_PAUSE_S)
@@ -308,11 +319,11 @@ class RealSpotifyClient(SpotifyInterface):
             logging.debug(f"[SEARCH] version query={query}")
             results = _retry_call(self._sp, "search", q=query, type="track", limit=10)
             seen = {item["uri"] for item in items}
-            items = items + [i for i in results.get("tracks", {}).get("items", []) if i["uri"] not in seen]
+            items = items + [i for i in _search_items(results) if i["uri"] not in seen]
             time.sleep(QUERY_PAUSE_S)
 
         scored = []
-        for item in items:
+        for item in map(_with_artist_names, items):
             confidence = score_match(track, item)
             r_artist = item["artists"][0]["name"] if item.get("artists") else ""
             r_title = item.get("name", "")
