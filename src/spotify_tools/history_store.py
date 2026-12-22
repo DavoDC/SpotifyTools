@@ -34,12 +34,13 @@ CURRENT_VERSION = 2
 def _is_versionless_v2(data: dict) -> bool:
     """True when a file without "version" is v2 missing its key.
 
-    v2 "tracks" is a dict of entry dicts. v1 entries are flat dicts of string fields, so a v1 track
-    literally keyed "tracks" (value holds strings, not dicts) still reads as v1. Known gap: an empty
-    "tracks": {} counts as v2, so a v1 file with one track keyed "tracks" set to {} is not migrated.
+    v2 "tracks" is a dict whose values are entry dicts or null. v1 entries are flat dicts of string
+    fields, so a v1 track literally keyed "tracks" (value holds strings, not dicts) still reads as v1.
+    Known gap: an empty "tracks": {} counts as v2, so a v1 file with one track keyed "tracks" set to {}
+    is not migrated.
     """
     tracks = data.get("tracks")
-    return isinstance(tracks, dict) and all(isinstance(v, dict) for v in tracks.values())
+    return isinstance(tracks, dict) and all(v is None or isinstance(v, dict) for v in tracks.values())
 
 
 class HistoryStore:
@@ -61,10 +62,12 @@ class HistoryStore:
                 logging.info("No history found, starting fresh")
                 return {"version": CURRENT_VERSION, "tracks": {}}
 
-        # Versionless: either v2 missing its key (keep entries) or v1 (migrate)
+        # Versionless: either v2 missing its key (keep every top-level key) or v1 (migrate).
+        # Null entries are dropped: readers call .get() on each track, so a None would crash them.
         if "version" not in data:
             if _is_versionless_v2(data):
-                data = {"version": CURRENT_VERSION, "tracks": data["tracks"]}
+                tracks = {k: v for k, v in data["tracks"].items() if v is not None}
+                data = {"version": CURRENT_VERSION, **data, "tracks": tracks}
             else:
                 data = self._migrate_v1(data)
 

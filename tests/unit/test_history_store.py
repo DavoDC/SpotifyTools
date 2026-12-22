@@ -131,6 +131,39 @@ def test_load_versionless_v2_keeps_bare_entry():
     assert result["tracks"] == {"Band|Song": {"state": "added", "spotify_uri": "spotify:track:1"}}
 
 
+def test_load_versionless_v2_keeps_top_level_markers():
+    """Every top-level key of a versionless v2 file survives load, not only "tracks"."""
+    path = _tmp_path()
+    tracks = _v2_history()["tracks"]
+    with open(path, "w") as f:
+        json.dump({"tracks": tracks, "version_checked": ["A|B"], "query_checked": ["A|B"]}, f)
+
+    store = HistoryStore(path)
+    result = store.load()
+
+    assert result["version"] == CURRENT_VERSION
+    assert result["tracks"] == tracks
+    assert result["version_checked"] == ["A|B"]
+    assert result["query_checked"] == ["A|B"]
+
+    store.save(result)
+    reloaded = store.load()
+    assert reloaded["version_checked"] == ["A|B"]
+    assert reloaded["query_checked"] == ["A|B"]
+
+
+def test_load_versionless_v2_drops_null_entries_and_stays_current():
+    """A "tracks" dict whose values are dicts or null is v2, not v1: no entry named "tracks"."""
+    path = _tmp_path()
+    live = _v2_history()["tracks"]["Eminem|Lose Yourself"]
+    with open(path, "w") as f:
+        json.dump({"tracks": {"Eminem|Lose Yourself": live, "C|D": None}}, f)
+
+    result = HistoryStore(path).load()
+
+    assert result == {"version": CURRENT_VERSION, "tracks": {"Eminem|Lose Yourself": live}}
+
+
 def test_load_versionless_v1_track_keyed_tracks_still_migrates():
     """v1 entries hold string fields, so a "tracks" key with string values is still v1, not the v2 shape."""
     path = _tmp_path()
