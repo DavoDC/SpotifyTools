@@ -10,6 +10,7 @@ Verifies the system correctly handles:
 import json
 import os
 import tempfile
+from datetime import datetime, timedelta
 
 from spotify_tools.main import run_pipeline, track_key
 from spotify_tools.history_store import HistoryStore
@@ -42,6 +43,21 @@ def _run(tmpdir, client):
         history_path=history_path, report_dir=report_dir,
         search_delay=0, interactive=False,
     )
+
+
+def _age_history(tmpdir, days=30):
+    """Backdate every last_updated in history.json so the retry backoff is due between runs."""
+    history_path = os.path.join(tmpdir, "history.json")
+    if not os.path.exists(history_path):
+        return  # first run: nothing to age yet
+    with open(history_path, "r", encoding="utf-8") as f:
+        history = json.load(f)
+    past = (datetime.now() - timedelta(days=days)).isoformat()
+    for entry in history.get("tracks", {}).values():
+        if "last_updated" in entry:
+            entry["last_updated"] = past
+    with open(history_path, "w", encoding="utf-8") as f:
+        json.dump(history, f, indent=2)
 
 
 # ── LOW confidence handling ──────────────────────────────────────────────────
@@ -102,7 +118,8 @@ def test_unmatched_tracks_retried_on_second_run():
         summary1 = _run(d, client)
         assert summary1["unmatched"] == 5  # 2 low + 3 none
 
-        # Run 2 - unmatched should be retried
+        # Run 2 - unmatched should be retried (backoff is due after aging)
+        _age_history(d)
         client.operations.clear()
         summary2 = _run(d, client)
 
@@ -120,6 +137,7 @@ def test_exhausted_tracks_not_retried():
 
         # Run MAX_SEARCH_ATTEMPTS times
         for i in range(MAX_SEARCH_ATTEMPTS):
+            _age_history(d)
             _run(d, client)
 
         # Load history and check the no-match tracks
@@ -137,6 +155,7 @@ def test_exhausted_tracks_not_retried():
         assert demo.get("state") == "exhausted", f"Expected exhausted, got {demo.get('state')}"
 
         # Run once more - exhausted tracks should NOT be searched
+        _age_history(d)
         client.operations.clear()
         _run(d, client)
 
@@ -156,6 +175,7 @@ def test_search_attempts_increment():
 
         # Run 3 times
         for _ in range(3):
+            _age_history(d)
             _run(d, client)
 
         history_path = os.path.join(d, "history.json")
