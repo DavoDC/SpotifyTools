@@ -40,6 +40,16 @@ def test_run_sh_runs_diagnose_in_foreground_before_main():
     assert diag[0] < main[0], "diagnose runs after main"
 
 
+def test_run_sh_announces_launch_check_around_diagnose():
+    lines = _read("run.sh").decode("ascii").splitlines()
+    diag = next(i for i, l in enumerate(lines) if "spotify_tools.diagnose" in l)
+    assert any(l.startswith("echo ") and "Checking Spotify sign-in" in l for l in lines[:diag]), \
+        "no echo announces the launch check before diagnose"
+    assert any(l.startswith("echo ") and "Check finished, starting sync." in l for l in lines[diag + 1:]), \
+        "no echo says the check finished after diagnose"
+    assert b"\r" not in _read("run.sh"), "run.sh has CR characters, expected LF"
+
+
 def test_run_sh_prints_no_done_message():
     assert "done" not in _read("run.sh").decode("ascii").lower()
 
