@@ -25,7 +25,7 @@ from spotify_tools.reconciler import reconcile, MAX_SEARCH_ATTEMPTS
 from spotify_tools.report_generator import generate_report
 from spotify_tools.spotify_interface import SpotifyInterface
 from spotify_tools.spotify_client import RateLimitAbort
-from spotify_tools.search_budget import SearchBudgetExhausted
+from spotify_tools.search_budget import BudgetUnreadable, SearchBudgetExhausted
 from spotify_tools.sync_status import write_status, DEFAULT_STATUS_PATH
 from spotify_tools.paths import REPO_ROOT
 
@@ -439,7 +439,14 @@ def _run_pipeline(client: SpotifyInterface,
         return status.fail(str(e))
 
     # Deduplicate
-    dupes = client.find_duplicates(playlist_id)
+    try:
+        dupes = client.find_duplicates(playlist_id)
+    except SearchBudgetExhausted:
+        raise  # run_pipeline ends the run as done with a resume note
+    except Exception as e:
+        logging.error(f"Failed to scan for duplicates: {e}")
+        print(f"  ERROR: Could not scan for duplicates: {e}")
+        return status.fail(str(e))
     if dupes:
         dupe_uris = []
         for uri, count in dupes.items():
@@ -574,6 +581,10 @@ def _run_pipeline(client: SpotifyInterface,
             except RateLimitAbort as e:
                 logging.error(f"Stopping the search stage at {i}/{n}: {e}")
                 run_error = str(e)
+                break
+            except BudgetUnreadable as e:
+                logging.error(f"Stopping the search stage at {i}/{n}: {e}")
+                run_error = str(e)  # an unreadable ledger is an error, never the "resume later" note
                 break
             except SearchBudgetExhausted:
                 logging.warning(f"{BUDGET_NOTE} (stopped at {i}/{n})")

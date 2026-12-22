@@ -19,7 +19,8 @@ from spotify_tools.spotify_interface import SpotifyInterface, AddResult, RemoveR
 from spotify_tools.matcher import clean_title, clean_artist, score_match, order_candidates, search_query
 from spotify_tools.paths import REPO_ROOT
 from spotify_tools.search_budget import (
-    CallBudget, CALL_LEDGER_PATH, SearchBudget, SearchBudgetExhausted, SEARCH_LEDGER_PATH, CAP_STATE_PATH,
+    BudgetUnreadable, CallBudget, CALL_LEDGER_PATH, SearchBudget, SearchBudgetExhausted, SEARCH_LEDGER_PATH,
+    CAP_STATE_PATH,
 )
 
 SCOPES = (
@@ -195,6 +196,8 @@ def _retry_call(sp, method_name: str, *args, retry_transient: bool = True, **kwa
     budget = _budget() if is_search else _call_budget()
     for attempt in range(MAX_RETRY):
         if not budget.reserve():
+            if budget.unreadable_reason is not None:
+                raise BudgetUnreadable(budget.unreadable_reason)  # an unreadable ledger is an error, not a used-up budget
             if is_search:
                 raise SearchBudgetExhausted("Search budget used up (hourly or daily cap); no search was sent.")
             raise SearchBudgetExhausted("Call budget used up (hourly cap); no request was sent.")
@@ -378,7 +381,7 @@ class RealSpotifyClient(SpotifyInterface):
                 return
             try:
                 page = _retry_call(self._sp, "next", page)
-            except (RateLimitAbort, SearchBudgetExhausted):
+            except (RateLimitAbort, SearchBudgetExhausted, BudgetUnreadable):
                 raise  # a block or a used-up budget must stop the run, not just end this page walk
             except Exception as e:
                 if strict:
@@ -447,6 +450,8 @@ class RealSpotifyClient(SpotifyInterface):
                 _retry_call(self._sp, "_post", f"playlists/{plid}/items", payload={"uris": batch}, retry_transient=False)
                 succeeded.extend(batch)
                 logging.info(f"Added batch of {len(batch)} tracks")
+            except BudgetUnreadable:
+                raise  # an unreadable ledger ends the run as an error; never recorded as failed batches
             except (RateLimitAbort, SearchBudgetExhausted) as e:
                 # A block or used-up budget: stop sending, mark this and every later batch failed (retried next run).
                 failed.extend(uris[i:])
@@ -476,6 +481,8 @@ class RealSpotifyClient(SpotifyInterface):
                 _retry_call(self._sp, "_delete", f"playlists/{plid}/items", payload={"items": items_to_delete})
                 removed += len(batch)
                 logging.info(f"Removed batch of {len(batch)} tracks")
+            except BudgetUnreadable:
+                raise
             except Exception as e:
                 logging.error(f"Failed to remove batch: {e}")
                 if isinstance(e, RateLimitAbort):
@@ -533,6 +540,8 @@ class RealSpotifyClient(SpotifyInterface):
                 _retry_call(self._sp, "current_user_saved_tracks_delete", tracks=batch)
                 removed += len(batch)
                 logging.info(f"Removed batch of {len(batch)} liked tracks")
+            except BudgetUnreadable:
+                raise
             except Exception as e:
                 logging.error(f"Failed to remove liked-tracks batch: {e}")
                 if isinstance(e, RateLimitAbort):

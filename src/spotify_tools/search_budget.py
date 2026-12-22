@@ -130,6 +130,10 @@ class SearchBudgetExhausted(RuntimeError):
     """The rolling search budget is used up. No search was sent to Spotify."""
 
 
+class BudgetUnreadable(RuntimeError):
+    """A budget ledger exists but cannot be read. Not a used-up budget: the run must end as an error."""
+
+
 class _LedgerUnreadable(OSError):
     """A ledger file exists but cannot be read. Its history is unknown, so it must never be rewritten."""
 
@@ -230,6 +234,7 @@ class _RollingLedger:
         self._path = path
         self._now = now
         self._unsaved: list[float] = []  # attempts whose save failed; kept in memory so the cap still holds
+        self.unreadable_reason: str | None = None  # set by reserve() when the ledger exists but cannot be read
 
     def _windows(self) -> list[tuple[int, int]]:
         """(cap, span in seconds) pairs that must all hold for an attempt to be allowed."""
@@ -322,6 +327,7 @@ class _RollingLedger:
         the attempt beside the ledger, so it still counts for everyone, but two processes can then
         both take the last slot.
         """
+        self.unreadable_reason = None
         with _file_lock(self._path) as held:
             if not held and self.REFUSE_WITHOUT_LOCK:
                 logging.warning(f"Could not lock {self.LABEL} {self._path}; refusing the attempt (no slot taken)")
@@ -331,6 +337,7 @@ class _RollingLedger:
                 entries = self._read() + self._unsaved
             except _LedgerUnreadable as e:
                 logging.warning(f"Could not read {self.LABEL}: {e}; refusing the attempt")
+                self.unreadable_reason = str(e)  # callers tell this apart from a used-up budget
                 return False  # the ledger is left as it is; nothing is recorded and nothing may be sent
             if self._until(entries, now) is not None:
                 return False
