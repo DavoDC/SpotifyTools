@@ -23,7 +23,8 @@ Ledger: data/search_ledger.json holds {"timestamps": [epoch seconds, ...], "fold
 "folded" lists the <ledger>.<id>.pending files already counted in "timestamps", so a pending file that
 cannot be deleted is never counted twice.
 Cap state: data/cap_state.json holds {"hourly", "daily", "changed_at"}; a
-missing or unusable file means the ceilings apply.
+missing or corrupt file means the ceilings apply. A file that exists but cannot be read
+(OSError) means the floor caps apply, and on_block never overwrites it.
 A missing ledger counts as empty. A corrupt one counts as empty and is saved over. A ledger that
 exists but cannot be read (OSError) is never rewritten: reserve() refuses, and record() saves the
 attempt to a pending file. Saves go to a temp file that is then os.replace'd over the target, so a
@@ -186,12 +187,23 @@ def _is_time(value) -> bool:
             and math.isfinite(value))
 
 
+class _CapStateUnreadable(Exception):
+    """The cap state file exists but cannot be read (not a missing file). Its history is unknown."""
+
+
 def _read_cap_state(path: str) -> dict | None:
-    """The saved cap state, or None when it is missing, unreadable or not valid."""
+    """The saved cap state; None when it is missing or its content is not valid.
+
+    Raises _CapStateUnreadable when the file exists but the read fails (OSError other than missing).
+    """
     try:
         with open(path, "r", encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise _CapStateUnreadable(f"{path}: {e}") from e
+    except ValueError:
         return None
     if not isinstance(data, dict):
         return None
@@ -387,23 +399,35 @@ class SearchBudget(_RollingLedger):
         return [(hourly, HOUR_S), (daily, DAY_S)]
 
     def caps(self) -> tuple[int, int]:
-        """The (hourly, daily) caps in force right now."""
+        """The (hourly, daily) caps in force right now. An unreadable cap state means the floors."""
         with _file_lock(self._cap_state_path):
-            return self._caps_unlocked()
+            try:
+                return self._caps_unlocked()
+            except _CapStateUnreadable as e:
+                logging.warning(f"Could not read search cap state {e}; applying the floor caps")
+                return HOURLY_FLOOR, DAILY_FLOOR
 
     def _caps_unlocked(self) -> tuple[int, int]:
+        """Raises _CapStateUnreadable when the cap state exists but cannot be read."""
         state = _read_cap_state(self._cap_state_path)
         if state is None:
             return self._hourly_ceiling, self._daily_ceiling
         return caps_at(state, self._now(), self._hourly_ceiling, self._daily_ceiling)
 
     def on_block(self) -> None:
-        """Halve both caps (from the caps in force now) and restart the ramp. Never raises."""
+        """Halve both caps (from the caps in force now) and restart the ramp. Never raises.
+
+        An unreadable cap state is never overwritten: its history is unknown, so only a warning is logged.
+        """
         now = self._now()
         with _file_lock(self._cap_state_path) as held:
             if not held:
                 logging.warning(f"Could not lock search cap state {self._cap_state_path}; lowering it anyway")
-            hourly, daily = self._caps_unlocked()
+            try:
+                hourly, daily = self._caps_unlocked()
+            except _CapStateUnreadable as e:
+                logging.warning(f"Could not read search cap state {e}; leaving it unchanged on this block")
+                return
             state = {"hourly": max(HOURLY_FLOOR, hourly // 2),
                      "daily": max(DAILY_FLOOR, daily // 2),
                      "changed_at": now}
