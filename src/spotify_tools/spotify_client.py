@@ -228,9 +228,11 @@ def _retry_call(sp, method_name: str, *args, retry_transient: bool = True, **kwa
                         _budget().on_block()
                     _ledger_append("block", reason=reason)
                     raise RateLimitAbort(reason) from e
-                wait = min(retry_after + 1, MAX_RETRY_AFTER_S)
-                # Every 429 waits, the final attempt too: the caller must not send its next call inside the Retry-After window.
-                logging.warning(f"Rate limited on {method_name} (429), sleeping {wait}s (Retry-After={header if header is not None else 'not sent, assumed 10'}s, capped at {MAX_RETRY_AFTER_S}s)")
+                # Every 429 waits, the final attempt too, and that one waits the whole window (at most
+                # ABORT_RETRY_AFTER_S): the caller must not send its next call inside the Retry-After window.
+                final = attempt + 1 == MAX_RETRY
+                wait = retry_after + 1 if final else min(retry_after + 1, MAX_RETRY_AFTER_S)
+                logging.warning(f"Rate limited on {method_name} (429), sleeping {wait}s (Retry-After={header if header is not None else 'not sent, assumed 10'}s{'' if final else f', capped at {MAX_RETRY_AFTER_S}s'})")
                 time.sleep(wait)
             elif e.http_status in (500, 502, 503, 504):
                 if not retry_transient:

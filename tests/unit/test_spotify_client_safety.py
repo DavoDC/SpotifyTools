@@ -148,7 +148,7 @@ class _ScriptedSp:
 
 def test_retry_waits_out_a_final_429_after_503s(monkeypatch):
     """Mixed run: 503 on every attempt but the last, then a 429 with Retry-After 60 on the last.
-    The 503 waits keep their 2**n schedule; the final 429 waits min(60 + 1, 30) = 30 before raising."""
+    The 503 waits keep their 2**n schedule; the final 429 waits the whole 60 + 1 before raising."""
     sleeps = _record_sleeps(monkeypatch)
     monkeypatch.setattr(sc, "ABORT_CONSECUTIVE_429", 99)
     errors = [_status(503)] * (sc.MAX_RETRY - 1) + [_status(429, {"Retry-After": "60"})]
@@ -156,7 +156,7 @@ def test_retry_waits_out_a_final_429_after_503s(monkeypatch):
     with pytest.raises(RuntimeError, match="failed after"):
         sc._retry_call(sp, "playlist", "pl")
     assert sp.calls == sc.MAX_RETRY
-    assert sleeps == [2 ** n for n in range(sc.MAX_RETRY - 1)] + [sc.MAX_RETRY_AFTER_S]
+    assert sleeps == [2 ** n for n in range(sc.MAX_RETRY - 1)] + [61]
 
 
 class _PagedSp:
