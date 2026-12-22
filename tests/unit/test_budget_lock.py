@@ -13,6 +13,7 @@ import threading
 import pytest
 
 from spotify_tools import search_budget as sb
+from spotify_tools import spotify_client as sc
 from spotify_tools.paths import REPO_ROOT
 
 NOW = 1_000_000.0
@@ -83,6 +84,7 @@ def test_two_blocks_at_once_both_halve_the_caps(tmp_path, monkeypatch):
 _HOLDER = """
 import sys, time
 from spotify_tools import search_budget as sb
+from spotify_tools import spotify_client as sc
 with sb._file_lock(sys.argv[1]) as held:
     print("held" if held else "not held", flush=True)
     time.sleep(60)
@@ -178,3 +180,84 @@ def test_a_pending_file_that_cannot_be_removed_is_folded_once(tmp_path, monkeypa
         sb.SearchBudget(path, now=_clock).record()
     assert len(_stamps(path)) == 6
     assert len(sb.SearchBudget(path, now=_clock)._read()) == 6
+
+
+# -- reserve: the check and the record are one step --
+
+@pytest.mark.parametrize("method, budget_attr, env", [
+    ("search", "_search_budget", "SPOTIFY_HOURLY_CAP"),
+    ("playlist", "_call_budget_store", "SPOTIFY_CALL_HOURLY_CAP"),
+])
+def test_a_second_caller_cannot_take_the_last_slot_while_the_first_call_is_in_flight(
+        tmp_path, monkeypatch, method, budget_attr, env):
+    monkeypatch.setenv(env, "2")
+    path = str(tmp_path / "ledger.json")
+    cls = sb.SearchBudget if method == "search" else sb.CallBudget
+    cls(path, now=_clock).record()  # one slot left
+    monkeypatch.setattr(sc, budget_attr, cls(path, now=_clock))
+    sent, refused = [], []
+
+    class Sp:
+        """The first request starts a second caller (its own budget instance) before it returns."""
+
+        def _request(self, *args, **kwargs):
+            sent.append(True)
+            if len(sent) == 1:
+                monkeypatch.setattr(sc, budget_attr, cls(path, now=_clock))
+                try:
+                    sc._retry_call(self, method)
+                except sb.SearchBudgetExhausted:
+                    refused.append(True)
+            return {}
+
+        search = playlist = _request
+
+    sc._retry_call(Sp(), method)
+    assert (len(sent), len(refused)) == (1, 1)
+    assert _stamps(path) == [NOW, NOW]
+
+
+@pytest.mark.parametrize("cls, env", [
+    (sb.SearchBudget, "SPOTIFY_HOURLY_CAP"), (sb.CallBudget, "SPOTIFY_CALL_HOURLY_CAP"),
+])
+def test_two_reservations_at_once_get_one_slot_between_them(tmp_path, monkeypatch, cls, env):
+    monkeypatch.setenv(env, "1")
+    path = str(tmp_path / "ledger.json")
+    a, b = cls(path, now=_clock), cls(path, now=_clock)
+    got = []
+    _interleave(monkeypatch, lambda: got.append(a.reserve()), lambda: got.append(b.reserve()))
+    assert sorted(got) == [False, True]
+    assert _stamps(path) == [NOW]
+
+
+def test_a_reservation_without_the_lock_goes_ahead_and_is_kept_beside_the_ledger(tmp_path, monkeypatch, caplog):
+    path = str(tmp_path / "s.json")
+    monkeypatch.setenv("SPOTIFY_HOURLY_CAP", "2")
+    monkeypatch.setattr(sb, "LOCK_TIMEOUT_S", 0.05)
+    a, b = sb.SearchBudget(path, now=_clock), sb.SearchBudget(path, now=_clock)
+    a.record()
+    with sb._file_lock(path) as held, caplog.at_level(logging.WARNING):
+        assert held
+        assert a.reserve()
+        assert _stamps(path) == [NOW]  # the shared ledger is never written without the lock
+        assert not b.reserve()         # the spilled reservation counts for everyone
+    assert "search budget" in caplog.text.lower()
+
+
+def test_a_reservation_whose_ledger_save_fails_is_spilled_before_the_lock_is_freed(tmp_path, monkeypatch):
+    path = str(tmp_path / "s.json")
+    real_write = sb.atomic_write_json
+    lock_free = []
+
+    def write(target, data, *args, **kwargs):
+        if target == path:
+            raise PermissionError("in use")
+        monkeypatch.setattr(sb, "LOCK_TIMEOUT_S", 0.0)
+        with sb._file_lock(path) as held:
+            lock_free.append(held)
+        real_write(target, data, *args, **kwargs)
+
+    monkeypatch.setattr(sb, "atomic_write_json", write)
+    assert sb.SearchBudget(path, now=_clock).reserve()
+    assert lock_free == [False]
+    assert len(sb.SearchBudget(path, now=_clock)._read()) == 1

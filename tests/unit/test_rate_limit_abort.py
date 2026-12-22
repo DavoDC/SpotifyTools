@@ -61,7 +61,7 @@ class _PagedSp:
 
 def test_playlist_pagination_hits_the_block_guard_and_stops_the_run(monkeypatch):
     """A 429 while paging a playlist must abort the run (shared guard), not silently end the page walk."""
-    monkeypatch.setattr(sc, "_call_budget", lambda: type("B", (), {"allowed": lambda s: True, "record": lambda s: None})())
+    monkeypatch.setattr(sc, "_call_budget", lambda: type("B", (), {"reserve": lambda s: True})())
     client = sc.RealSpotifyClient.__new__(sc.RealSpotifyClient)
     client._sp = _PagedSp()
     with pytest.raises(sc.RateLimitAbort):
@@ -85,7 +85,7 @@ class _PostSp:
 
 def test_add_tracks_stops_after_a_block_and_marks_the_rest_failed(monkeypatch):
     """A block on the first add batch must not send the later batches; all tracks come back failed for next run."""
-    monkeypatch.setattr(sc, "_call_budget", lambda: type("B", (), {"allowed": lambda s: True, "record": lambda s: None})())
+    monkeypatch.setattr(sc, "_call_budget", lambda: type("B", (), {"reserve": lambda s: True})())
     client = sc.RealSpotifyClient.__new__(sc.RealSpotifyClient)
     client._sp = _PostSp()
     uris = [f"spotify:track:{n}" for n in range(sc.BATCH_SIZE * 3)]

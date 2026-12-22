@@ -10,11 +10,8 @@ from spotify_tools import spotify_client as sc
 
 
 class _Budget:
-    def allowed(self):
+    def reserve(self):
         return True
-
-    def record(self):
-        pass
 
 
 @pytest.fixture(autouse=True)

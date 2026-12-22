@@ -36,6 +36,11 @@ after LOCK_TIMEOUT_S, and every fallback errs towards counting more, not less:
   folds in. The shared ledger is never written without the lock.
 - a block's halved caps are written anyway: that write only ever lowers the caps.
 - a read goes ahead unlocked.
+
+A caller takes its slot with reserve() before it sends: the check and the record happen
+under one ledger lock, so two processes cannot both take the last slot. If the lock cannot
+be taken, the reservation still goes ahead by the two fallbacks above (unlocked check,
+pending file); only then can processes overshoot a cap.
 """
 import contextlib
 import glob
@@ -265,6 +270,10 @@ class _RollingLedger:
         # Locked so a read never holds the file open while another process replaces it.
         with _file_lock(self._path):
             entries = self._read() + self._unsaved
+        return self._until(entries, now)
+
+    def _until(self, entries: list[float], now: float) -> float | None:
+        """blocked_until for these attempts at `now`."""
         until = None
         for cap, span in self._windows():
             recent = sorted(t for t in entries if t > now - span)
@@ -277,28 +286,47 @@ class _RollingLedger:
     def allowed(self) -> bool:
         return self.blocked_until() is None
 
+    def reserve(self) -> bool:
+        """Take a slot for one attempt about to be sent: check and record under one ledger lock.
+
+        False means over budget: nothing is recorded and nothing may be sent.
+        Without the lock the check reads unlocked and the attempt is saved beside the ledger, so it
+        still counts for everyone, but two processes can then both take the last slot.
+        """
+        with _file_lock(self._path) as held:
+            now = self._now()
+            if self._until(self._read() + self._unsaved, now) is not None:
+                return False
+            self._unsaved.append(now)
+            self._save(now, held)
+        return True
+
     def record(self) -> None:
-        """Log one attempt and save. A save failure is logged, never raised."""
+        """Log one attempt and save, with no budget check. A save failure is logged, never raised."""
         now = self._now()
         self._unsaved.append(now)
         with _file_lock(self._path) as held:
-            if held:
-                pending = self._pending_files()
-                stamps, folded = self._collect(pending)
-                keep = [t for t in stamps + self._unsaved if t > now - self.KEEP_S]
-                try:
-                    atomic_write_json(self._path, {"timestamps": keep, "folded": folded})
-                except OSError as e:
-                    logging.warning(f"Could not save {self.LABEL} {self._path}: {e}")
-                else:
-                    self._unsaved = []
-                    for path in pending:
-                        if os.path.basename(path) in folded:
-                            with contextlib.suppress(OSError):
-                                os.remove(path)  # left behind, it is listed in "folded" and never counted again
-                    return
+            self._save(now, held)
+
+    def _save(self, now: float, held: bool) -> None:
+        """Save the unsaved attempts: into the ledger when its lock is held, else into a pending file."""
+        if held:
+            pending = self._pending_files()
+            stamps, folded = self._collect(pending)
+            keep = [t for t in stamps + self._unsaved if t > now - self.KEEP_S]
+            try:
+                atomic_write_json(self._path, {"timestamps": keep, "folded": folded})
+            except OSError as e:
+                logging.warning(f"Could not save {self.LABEL} {self._path}: {e}")
             else:
-                logging.warning(f"Could not lock {self.LABEL} {self._path}; saving the attempt beside it")
+                self._unsaved = []
+                for path in pending:
+                    if os.path.basename(path) in folded:
+                        with contextlib.suppress(OSError):
+                            os.remove(path)  # left behind, it is listed in "folded" and never counted again
+                return
+        else:
+            logging.warning(f"Could not lock {self.LABEL} {self._path}; saving the attempt beside it")
         try:
             atomic_write_json(f"{self._path}.{uuid.uuid4().hex}.pending", {"timestamps": self._unsaved})
         except OSError as e:

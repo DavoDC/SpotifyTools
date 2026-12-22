@@ -165,20 +165,12 @@ def _last_block_event(path: str | None = None) -> str | None:
         return None
 
 
-def _attempt(func, budget, *args, **kwargs):
-    """One real request. Every attempt is counted, success or failure, because each one reaches Spotify."""
-    try:
-        return func(*args, **kwargs)
-    finally:
-        budget.record()
-
-
 def _retry_call(sp, method_name: str, *args, retry_transient: bool = True, **kwargs):
     """Generic retry wrapper for any Spotify API call. Raises RateLimitAbort on a long Retry-After or repeated 429s.
 
-    Every attempt passes a budget first: searches the rolling search budget (hourly and daily),
-    other calls the call budget (RATE-6, hourly). An attempt over budget raises SearchBudgetExhausted
-    with no API call, and each attempt is recorded after it is sent.
+    Every attempt reserves a budget slot first: searches in the rolling search budget (hourly and daily),
+    other calls in the call budget (RATE-6, hourly). An attempt over budget raises SearchBudgetExhausted
+    with no API call. A reserved slot stays counted whether the request succeeds or fails.
 
     retry_transient=False re-raises a 500/502/503/504 or a timeout at once. Use it for a write whose
     request may already have been applied, so a re-send cannot apply it twice. A 429 is still retried.
@@ -189,12 +181,12 @@ def _retry_call(sp, method_name: str, *args, retry_transient: bool = True, **kwa
     is_search = method_name == "search"
     budget = _budget() if is_search else _call_budget()
     for attempt in range(MAX_RETRY):
-        if not budget.allowed():
+        if not budget.reserve():
             if is_search:
                 raise SearchBudgetExhausted("Search budget used up (hourly or daily cap); no search was sent.")
             raise SearchBudgetExhausted("Call budget used up (hourly cap); no request was sent.")
         try:
-            result = _attempt(func, budget, *args, **kwargs)
+            result = func(*args, **kwargs)
             logging.debug(f"[API] {method_name} ok (attempt {attempt + 1}) kwargs_keys={list(kwargs.keys())}")
             _consecutive_429 = 0
             _any_success = True
