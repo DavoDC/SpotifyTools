@@ -21,7 +21,7 @@ def load_tracks(path: str, problems: list[str] | None = None) -> list[dict]:
         return parse_library(path, problems)
     ext = os.path.splitext(path)[1].lower()
     if ext == ".json":
-        return _load_json(path)
+        return _load_json(path, problems)
     if ext == ".csv":
         return _load_csv(path, problems)
     if not os.path.exists(path):  # a missing library folder reports no tracks, as before
@@ -29,27 +29,37 @@ def load_tracks(path: str, problems: list[str] | None = None) -> list[dict]:
     raise ValueError(f"Unsupported track list {os.path.basename(path)}: expected a directory, .json or .csv")
 
 
-def _load_json(path: str) -> list[dict]:
+def _load_json(path: str, problems: list[str] | None = None) -> list[dict]:
     name = os.path.basename(path)
     try:
         with open(path, encoding="utf-8-sig") as fh:
             data = json.load(fh)
     except ValueError as e:  # JSONDecodeError and UnicodeDecodeError are both ValueError
         print(f"  [WARN] Failed to read {name}: {e}")
+        if problems is not None:
+            problems.append(f"{name} could not be read as JSON, so no tracks were loaded from it")
         return []
     if not isinstance(data, list):
         print(f"  [WARN] {name}: expected a JSON list of track objects")
+        if problems is not None:
+            problems.append(f"{name} is not a JSON list of track objects, so no tracks were loaded from it")
         return []
     tracks = []
+    skipped = False
     for index, raw in enumerate(data, start=1):
         where = f"{name} item {index}"
         if not isinstance(raw, dict):
             print(f"  [WARN] Skipped {where}: not an object")
+            skipped = True
             continue
         track = _build_track(raw.get("artist"), raw.get("title"), raw.get("album"),
                              raw.get("year"), raw.get("duration_ms"), name, where)
         if track:
             tracks.append(track)
+        else:
+            skipped = True
+    if skipped and problems is not None:
+        problems.append(f"{name} has items that were skipped, so its track list is incomplete")
     return tracks
 
 
@@ -62,7 +72,10 @@ def _load_csv(path: str, problems: list[str] | None = None) -> list[dict]:
             headers = {_key(h) for h in (reader.fieldnames or [])}
             if not {"artist", "title"} <= headers:
                 print(f"  [WARN] {name}: header row must include artist and title columns")
+                if problems is not None:
+                    problems.append(f"{name} has no artist and title headers, so no tracks were loaded from it")
                 return []
+            skipped = False
             for row in reader:
                 fields = {_key(k): v for k, v in row.items()}
                 track = _build_track(fields.get("artist"), fields.get("title"), fields.get("album"),
@@ -70,6 +83,10 @@ def _load_csv(path: str, problems: list[str] | None = None) -> list[dict]:
                                      f"{name} line {reader.line_num}")
                 if track:
                     tracks.append(track)
+                else:
+                    skipped = True
+            if skipped and problems is not None:
+                problems.append(f"{name} has rows that were skipped, so its track list is incomplete")
     except (csv.Error, ValueError) as e:
         print(f"  [WARN] Stopped reading {name}: {e}")
         if problems is not None:
