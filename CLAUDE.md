@@ -10,7 +10,7 @@ Scope rule: never in this repo: UI, file tagging or routing, integrations with o
 Rules that follow: a Spotify feature needed by a consumer is added HERE with a stable public name, never duplicated in the consumer. Library-file logic (tags, routing, analysis) never goes into this repo. Public docs (README, code, commits) never name unreleased repos, private paths or other consumers; consumers are described generically ("other projects"). A breaking change to the public surface bumps `API_VERSION`.
 
 **Tools in this repo:**
-- `src/spotify_tools/main.py` - batch sync tool. Reads AudioMirror XML library, syncs to a Spotify playlist. Run via `scripts/run.bat`.
+- `src/spotify_tools/main.py` - batch sync tool. Reads a track list (`library_path`: JSON, CSV or an XML folder), syncs to a Spotify playlist. Run via `scripts/run.bat`.
 - `src/spotify_tools/open_playlist.py` - playlist helpers. Prints a Spotify playlist's tracks as "artist - title" for review/lookup.
 - `src/spotify_tools/acquire.py` - shared orchestration (Liked Songs -> inbox playlist). No CLI entrypoint of its own; imported by consumers as a sibling-directory Python import (public surface below).
 - `src/spotify_tools/diagnose.py` - auth diagnostic, run via `python -m spotify_tools.diagnose` (also invoked silently on every `scripts/run.sh` launch).
@@ -38,7 +38,8 @@ src/spotify_tools/
   acquire.py             - Liked Songs -> inbox playlist orchestration (used by consumers)
   diagnose.py            - Auth diagnostic (python -m spotify_tools.diagnose)
   config.py              - Config loading/validation
-  xml_parser.py          - AudioMirror XML reader
+  track_list.py          - Track list loader (JSON, CSV, XML folder)
+  xml_parser.py          - AudioMirror XML reader (one adapter)
   matcher.py             - Track match scoring (EXACT/HIGH/LOW/NONE)
   spotify_interface.py   - ABC for Spotify clients
   spotify_client.py      - Real Spotify API client

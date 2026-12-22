@@ -10,14 +10,14 @@ All Spotify logic lives here: authentication, a rate-limit-safe API client, trac
 
 Spotify can block an app for many hours after a search burst, so the client protects itself: a rolling search budget (150 an hour, 400 a day, kept in `data/search_ledger.json`; each block halves both caps, never below 20 an hour and 80 a day, and they ramp back up 25 percent for each full day since the block; env `SPOTIFY_HOURLY_CAP` and `SPOTIFY_DAILY_CAP` set the ceilings, capped at 300 and 1200, and there is no unlimited mode), one run at a time (`data/run.lock`), a stop after 2 refused calls before any success or 5 once warm (or at once on a Retry-After over 120 s), a separate call budget for every non-search request (400 an hour, `data/call_ledger.json`, env `SPOTIFY_CALL_HOURLY_CAP` capped at 800), a 300 search cap per run, and a block ledger (`data/block_ledger.jsonl`) that records when a block starts and ends.
 
-It also ships one ready-made tool: a CLI that syncs a track list from an offline music library to a Spotify playlist (the AudioMirror-style XML library export is one supported input adapter).
+It also ships one ready-made tool: a CLI that syncs a track list from an offline music library to a Spotify playlist. The main input is a plain JSON or CSV track list; an AudioMirror-style XML library folder is one supported adapter.
 
 ## Design boundary
 
 - **Owns:** everything that talks to or reasons about Spotify: auth, API client, search, name normalisation and match scoring, playlist and Liked Songs operations, the offline simulator, and the sync CLI.
 - **Never contains:** a UI, file tagging or routing, integrations with other apps, defaults specific to one consumer, or the name of any consumer.
 - **Consumers** import only the stable public surface below and never duplicate Spotify text logic (artist/title cleanup, playlist-id parsing, search queries); if a consumer needs one, it is added here.
-- **Input** to the sync CLI is a track list (artist, title, album). The AudioMirror XML reader is one input adapter, not the core.
+- **Input** to the sync CLI is a track list (artist, title, album), read from the `library_path` config key. A plain JSON or CSV file is the main input; the AudioMirror XML folder reader is one adapter, not the core.
 - **Versioning:** adding public names keeps `API_VERSION`; removing or changing one bumps it.
 
 ---
@@ -57,7 +57,7 @@ Clone it next to your project and put `src/` on `sys.path` (or set `SPOTIFY_TOOL
 
 ## Sync tool: how it works
 
-1. Reads a track list (artist, title, album) from your offline library; the AudioMirror-style XML library export is one supported adapter
+1. Reads a track list (artist, title, album) from `library_path`: a JSON or CSV file, or an XML library folder (the AudioMirror-style export is one supported adapter)
 2. Computes a sync plan: what to add, remove, recover, or search
 3. Searches Spotify for unmatched tracks (artist + title + album)
 4. Adds EXACT and HIGH confidence matches to your playlist automatically
@@ -97,8 +97,46 @@ Edit `config/config.json`:
   "spotify_client_secret": "your_client_secret",
   "spotify_redirect_uri": "http://127.0.0.1:8888/callback",
   "spotify_playlist_id": "your_playlist_id",
-  "audiomirror_path": "C:/path/to/AudioMirror/AUDIO_MIRROR"
+  "library_path": "C:/path/to/your/track_list.csv"
 }
+```
+
+`library_path` points at one of two kinds of source:
+
+- **A `.csv` or `.json` track list** (the main input, see below).
+- **A folder** (the adapter): every `.xml` file under it is read, one track per file, as AudioMirror-style library exports (`xml_parser.parse_library`).
+
+Older configs that use `audiomirror_path` still work: it is a legacy alias, read only when `library_path` is missing or empty. Use `library_path` in new configs.
+
+**Track list format.** Each row needs an `artist` and a `title`. The other fields are optional.
+
+| Field | Required | Notes |
+|-------|----------|-------|
+| `artist` | yes | Several artists go in one value, separated by semicolons (`Artist A; Artist B`). The first one is the primary artist. |
+| `title` | yes | Must not be empty. |
+| `album` | no | Empty when absent. |
+| `year` | no | Kept as text. |
+| `duration_ms` | no | Whole milliseconds. Anything that is not a non-negative whole number is ignored, not an error. |
+
+- **CSV:** the first row is a header. It must include `artist` and `title` columns (names are matched ignoring case and surrounding spaces). A file without both columns loads no tracks.
+- **JSON:** the file is a list of objects, one per track, using the same field names. A file that is not valid JSON, or whose top level is not a list, loads no tracks.
+- A row or item without an `artist` or a `title` is skipped with a `[WARN]` line; the rest of the file still loads.
+
+CSV example:
+
+```csv
+artist,title,album,year,duration_ms
+Nora Vale; Kit Harbor,Paper Lanterns,Coastline,2019,214000
+Mira Lune,Slow Tide,,2021,
+```
+
+JSON example:
+
+```json
+[
+  {"artist": "Nora Vale; Kit Harbor", "title": "Paper Lanterns", "album": "Coastline", "year": "2019", "duration_ms": 214000},
+  {"artist": "Mira Lune", "title": "Slow Tide"}
+]
 ```
 
 **OAuth scopes requested:** `playlist-modify-public playlist-modify-private playlist-read-private playlist-read-collaborative user-library-read user-library-modify`. The four playlist scopes read and write the playlists the sync touches; `user-library-read` reads your Liked Songs and `user-library-modify` moves them into a playlist (`acquire.move_liked_to_playlist`).
@@ -144,6 +182,7 @@ SpotifyTools/
 │       ├── paths.py            # Single source of truth for REPO_ROOT
 │       ├── main.py             # CLI entrypoint + pipeline
 │       ├── config.py           # Config loading/validation
+│       ├── track_list.py       # Track list loader (JSON, CSV, XML folder)
 │       ├── xml_parser.py       # AudioMirror XML reader
 │       ├── matcher.py          # Match scoring
 │       ├── spotify_interface.py    # ABC for API clients

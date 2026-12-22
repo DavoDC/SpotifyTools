@@ -37,7 +37,7 @@ Steps, in order:
 2. `winpty python -m spotify_tools.main` runs the sync interactively. Because `--no-prompt` is not passed, the sync waits for Enter at the end.
 3. `exec bash` keeps the window open after the sync ends.
 
-Input: `config/config.json` (read by both Python modules) and the library file named by the config.
+Input: `config/config.json` (read by both Python modules) and the track list named by `library_path` in the config.
 
 Output files: whatever the two modules write, listed under their sections below.
 
@@ -57,7 +57,7 @@ Output files: see `open_playlist` below.
 
 ## python -m spotify_tools.main
 
-Purpose: the sync pipeline. It reads the library XML, reconciles each track against the playlist history, searches Spotify for the unmatched ones, adds matches to the playlist, and writes a report.
+Purpose: the sync pipeline. It reads the track list, reconciles each track against the playlist history, searches Spotify for the unmatched ones, adds matches to the playlist, and writes a report.
 
 Parameters (command-line flags, read from `sys.argv` in `main()`, `src/spotify_tools/main.py:766`):
 
@@ -78,8 +78,8 @@ Environment variables (read in `src/spotify_tools/`):
 
 Input:
 
-- `config/config.json` (`config.py:9`). Required keys are `spotify_client_id`, `spotify_client_secret`, `spotify_redirect_uri`, `spotify_playlist_id` and `audiomirror_path` (`config.py:11`). A missing file or missing key stops the run before any API call.
-- The library XML at the path given by `audiomirror_path` (`main.py:368`, parsed by `xml_parser.parse_library`).
+- `config/config.json` (`config.py:9`). Required keys are `spotify_client_id`, `spotify_client_secret`, `spotify_redirect_uri`, `spotify_playlist_id` and `library_path` (`config.py:11`, `:16`). `audiomirror_path` is a legacy alias, read only when `library_path` is missing or empty (`config.py:20`, `resolve_library_path` at `config.py:31`). A missing file or missing key stops the run before any API call.
+- The track list at the path from `resolve_library_path` (`main.py:375`), loaded by `track_list.load_tracks` (`main.py:376`). A `.json` or `.csv` file is read as a track list (`track_list.py:20`, `:22`): each row needs `artist` and `title`, and `album`, `year` and `duration_ms` are optional. Several artists go in one `artist` value separated by semicolons; the first is the primary artist. A folder is read as an XML library through `xml_parser.parse_library` (`track_list.py:17`, `:18`), one `.xml` file per track.
 - `data/history.json` when it exists (`main.py:30`).
 
 Output files:
