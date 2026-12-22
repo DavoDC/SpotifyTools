@@ -117,9 +117,9 @@ BLOCK_LEDGER_PATH = os.path.join(REPO_ROOT, "data", "block_ledger.jsonl")
 _consecutive_429 = 0
 _any_success = False        # True once any _retry_call succeeded in this process
 _search_success = False     # True once a search call succeeded; searches use the warm limit only after this
-_unblock_streak = 0         # RATE-7: consecutive search successes since the last 429; two in a row write unblock after a block
+_unblock_streak = 0         # consecutive search successes since the last 429; two in a row write unblock after a block
 _search_budget: SearchBudget | None = None  # lazy default; tests replace it
-_call_budget_store: CallBudget | None = None  # RATE-6: every non-search attempt; lazy default, tests replace it
+_call_budget_store: CallBudget | None = None  # every non-search attempt; lazy default, tests replace it
 
 
 class RateLimitAbort(RuntimeError):
@@ -183,7 +183,7 @@ def _retry_call(sp, method_name: str, *args, retry_transient: bool = True, **kwa
     """Generic retry wrapper for any Spotify API call. Raises RateLimitAbort on a long Retry-After or repeated 429s.
 
     Every attempt reserves a budget slot first: searches in the rolling search budget (hourly and daily),
-    other calls in the call budget (RATE-6, hourly). An attempt over budget raises SearchBudgetExhausted
+    other calls in the call budget (hourly). An attempt over budget raises SearchBudgetExhausted
     with no API call. A reserved slot stays counted whether the request succeeds or fails.
 
     retry_transient=False re-raises a 500/502/503/504 or a timeout at once. Use it for a write whose

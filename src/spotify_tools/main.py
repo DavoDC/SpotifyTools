@@ -219,7 +219,7 @@ def playlist_check(history: dict, playlist_uris: set[str]) -> dict:
 
 
 def requeue_shared_versions(tracks: list[dict], history: dict) -> int:
-    """BL-54: reset to unmatched the versions of one song that were matched to the same Spotify track before
+    """Reset to unmatched the versions of one song that were matched to the same Spotify track before
     version-aware search existed, so the next search can give each its own. Once per key (history
     "version_checked"), so a song Spotify really has one track for is not searched on every run. Returns the count."""
     checked = set(history.get("version_checked", []))
@@ -482,8 +482,12 @@ def _run_pipeline(client: SpotifyInterface,
     # Early exit
     if not plan.has_work:
         elapsed = int((datetime.now() - start).total_seconds())
-        print(f"\n  Playlist is fully in sync. Nothing to do. ({elapsed}s)")
-        logging.info(f"Up to date. Time={elapsed}s")
+        if sync_problems:
+            print(f"\n  Nothing to add. Playlist removals were skipped this run, because the input was incomplete. ({elapsed}s)")
+            logging.info(f"Nothing to add. Removals skipped, input incomplete. Time={elapsed}s")
+        else:
+            print(f"\n  Playlist is fully in sync. Nothing to do. ({elapsed}s)")
+            logging.info(f"Up to date. Time={elapsed}s")
         result = {
             "library_total": len(tracks),
             "synced": plan.skipped_synced,

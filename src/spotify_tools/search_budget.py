@@ -15,7 +15,7 @@ SPOTIFY_HOURLY_CAP and SPOTIFY_DAILY_CAP set the ceiling. The hard maxima are
 negative value or a non-number is rejected and the default ceiling applies.
 Every clamp or rejection is logged as a warning. There is no unlimited mode.
 
-Call ledger (RATE-6): data/call_ledger.json holds the same shape for every non-search API
+Call ledger: data/call_ledger.json holds the same shape for every non-search API
 attempt. CallBudget allows 400 per rolling hour by default; SPOTIFY_CALL_HOURLY_CAP sets the
 ceiling, clamped to 800, with no unlimited mode. It has no adaptive halving.
 
@@ -64,7 +64,7 @@ HOURLY_MAX = 300   # hard maximum for SPOTIFY_HOURLY_CAP
 DAILY_MAX = 1200   # hard maximum for SPOTIFY_DAILY_CAP
 HOURLY_FLOOR = 20  # a block never halves the hourly cap below this
 DAILY_FLOOR = 80   # a block never halves the daily cap below this
-CALL_HOURLY_CAP = 400  # default ceiling for every non-search API call per rolling hour (RATE-6)
+CALL_HOURLY_CAP = 400  # default ceiling for every non-search API call per rolling hour
 CALL_HOURLY_MAX = 800  # hard maximum for SPOTIFY_CALL_HOURLY_CAP
 HOUR_S = 3600
 DAY_S = 86400
@@ -445,7 +445,7 @@ class SearchBudget(_RollingLedger):
 
 
 class CallBudget(_RollingLedger):
-    """Counts non-search API attempts over a rolling hour, persisted at path (RATE-6).
+    """Counts non-search API attempts over a rolling hour, persisted at path.
 
     Same ledger format and rolling-hour rule as the search budget, with no adaptive halving.
     SPOTIFY_CALL_HOURLY_CAP sets the ceiling, clamped to CALL_HOURLY_MAX; 0 or a bad value means the default.
