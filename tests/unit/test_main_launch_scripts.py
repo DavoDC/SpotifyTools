@@ -30,6 +30,16 @@ def test_run_sh_checks_cd_and_keeps_python_exit_code():
     assert 'fail "spotify_tools.main exited with code $rc" "$rc"' in text, "script does not exit with python's code"
 
 
+def test_run_sh_runs_diagnose_in_foreground_before_main():
+    lines = _read("run.sh").decode("ascii").splitlines()
+    diag = [i for i, l in enumerate(lines) if "spotify_tools.diagnose" in l]
+    main = [i for i, l in enumerate(lines) if "spotify_tools.main" in l]
+    assert diag, "run.sh does not run diagnose"
+    assert main, "run.sh does not run main"
+    assert not any(lines[i].rstrip().endswith("&") for i in diag), "diagnose is backgrounded, racing the sync"
+    assert diag[0] < main[0], "diagnose runs after main"
+
+
 def test_run_sh_prints_no_done_message():
     assert "done" not in _read("run.sh").decode("ascii").lower()
 
