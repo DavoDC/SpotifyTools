@@ -195,3 +195,26 @@ def test_blocked_search_does_not_upload_the_queued_tracks(tmp_path):
     assert "add" not in client.calls
     assert result["added"] == 0
     assert [e["state"] for e in tracks.values()] == ["unmatched"]
+
+
+class _OnceLimitedSp:
+    """The first playlist read is rate limited with Retry-After 90; the second succeeds."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def playlist(self, *a, **k):
+        self.calls += 1
+        if self.calls == 1:
+            raise spotipy.exceptions.SpotifyException(429, -1, "limited", headers={"Retry-After": "90"})
+        return {"ok": True}
+
+
+def test_429_retry_waits_retry_after_plus_one_second(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(sc.time, "sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr(sc, "_consecutive_429", 0)
+    sp = _OnceLimitedSp()
+    assert sc._retry_call(sp, "playlist", "pl") == {"ok": True}
+    assert sp.calls == 2
+    assert sleeps == [91]

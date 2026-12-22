@@ -32,7 +32,6 @@ MAX_RETRY = 5
 BATCH_SIZE = 100
 LIKED_BATCH_SIZE = 50  # Spotify's /me/tracks endpoints cap at 50 per call
 QUERY_PAUSE_S = 0.5       # extra pause after each query inside the client; the per-track pace is main.SEARCH_DELAY_S
-MAX_RETRY_AFTER_S = 30     # cap on Retry-After sleep (don't trust huge values)
 SKIP_KNOWN_NONE_BROAD_ENV = "SPOTIFY_SKIP_KNOWN_NONE_BROAD"  # opt-in, default OFF
 BROAD_NONE_EXPIRY_DAYS = 30  # a recorded broad miss is retried once it is this old
 
@@ -228,11 +227,10 @@ def _retry_call(sp, method_name: str, *args, retry_transient: bool = True, **kwa
                         _budget().on_block()
                     _ledger_append("block", reason=reason)
                     raise RateLimitAbort(reason) from e
-                # Every 429 waits, the final attempt too, and that one waits the whole window (at most
-                # ABORT_RETRY_AFTER_S): the caller must not send its next call inside the Retry-After window.
-                final = attempt + 1 == MAX_RETRY
-                wait = retry_after + 1 if final else min(retry_after + 1, MAX_RETRY_AFTER_S)
-                logging.warning(f"Rate limited on {method_name} (429), sleeping {wait}s (Retry-After={header if header is not None else 'not sent, assumed 10'}s{'' if final else f', capped at {MAX_RETRY_AFTER_S}s'})")
+                # Every 429 waits, the final attempt too, for the whole Retry-After window plus one second: the
+                # caller must not send its next call inside the window. A Retry-After over ABORT_RETRY_AFTER_S aborts above.
+                wait = retry_after + 1
+                logging.warning(f"Rate limited on {method_name} (429), sleeping {wait}s (Retry-After={header if header is not None else 'not sent, assumed 10'}s)")
                 time.sleep(wait)
             elif e.http_status in (500, 502, 503, 504):
                 if not retry_transient:
