@@ -1,6 +1,7 @@
 """Tests for src/history_store.py - atomic writes, backup, migration, schema."""
 
 import json
+import logging
 import os
 import tempfile
 
@@ -162,6 +163,40 @@ def test_load_versionless_v2_drops_null_entries_and_stays_current():
     result = HistoryStore(path).load()
 
     assert result == {"version": CURRENT_VERSION, "tracks": {"Eminem|Lose Yourself": live}}
+
+
+def test_load_versionless_v2_with_stray_string_entry_keeps_good_entries(caplog):
+    """One non-dict value next to real entries still makes the file v2: keep the entries, drop the stray."""
+    path = _tmp_path()
+    live = _v2_history()["tracks"]["Eminem|Lose Yourself"]
+    with open(path, "w") as f:
+        json.dump({"tracks": {"Eminem|Lose Yourself": live, "Stray|Key": "oops"},
+                   "version_checked": ["A|B"]}, f)
+
+    with caplog.at_level("WARNING"):
+        result = HistoryStore(path).load()
+
+    assert result == {"version": CURRENT_VERSION,
+                      "tracks": {"Eminem|Lose Yourself": live},
+                      "version_checked": ["A|B"]}
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len([w for w in warnings if "dropped 1" in w]) == 1
+
+
+def test_load_versioned_v2_drops_null_entries_and_keeps_markers():
+    """A file that has "version" must not hand readers null entries: drop them, keep the markers."""
+    path = _tmp_path()
+    live = _v2_history()["tracks"]["Eminem|Lose Yourself"]
+    with open(path, "w") as f:
+        json.dump({"version": CURRENT_VERSION,
+                   "tracks": {"Eminem|Lose Yourself": live, "C|D": None, "E|F": "stray"},
+                   "query_checked": ["A|B"]}, f)
+
+    result = HistoryStore(path).load()
+
+    assert result == {"version": CURRENT_VERSION,
+                      "tracks": {"Eminem|Lose Yourself": live},
+                      "query_checked": ["A|B"]}
 
 
 def test_load_versionless_v1_track_keyed_tracks_still_migrates():
