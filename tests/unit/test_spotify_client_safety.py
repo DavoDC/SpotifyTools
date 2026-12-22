@@ -89,6 +89,44 @@ def test_playlist_add_is_still_retried_after_a_429():
     assert result.succeeded == uris and result.failed == []
 
 
+class _PagedSp:
+    """Two pages: the second page's fetch fails with the given error."""
+
+    def __init__(self, next_error):
+        self.next_error = next_error
+        self.next_calls = 0
+
+    def playlist(self, *a, **k):
+        return {"items": {"total": 2, "items": [{"track": {"uri": "spotify:track:a"}}], "next": "n"}}
+
+    def next(self, page):
+        self.next_calls += 1
+        raise self.next_error
+
+
+def test_playlist_uris_raise_when_a_later_page_cannot_be_read():
+    """A partial URI set must never come back as the complete playlist, so the error propagates."""
+    sp = _PagedSp(_status(404))
+    with pytest.raises(spotipy.exceptions.SpotifyException):
+        _client(sp).get_playlist_uris("pl")
+    assert sp.next_calls == 1
+
+
+def test_playlist_uris_raise_on_a_server_error_on_a_later_page():
+    """A 500 is retried by _retry_call, then gives up with its own RuntimeError; the partial set still must not return."""
+    sp = _PagedSp(_status(500))
+    with pytest.raises(RuntimeError, match="next failed after"):
+        _client(sp).get_playlist_uris("pl")
+
+
+def test_playlist_tracks_read_keeps_the_partial_result_on_a_later_page_error():
+    """Read-only callers keep their old behaviour: a later-page error ends the walk with what was read."""
+    sp = _PagedSp(_status(404))
+    tracks = _client(sp).get_playlist_tracks("pl")
+    assert tracks == []
+    assert sp.next_calls == 1
+
+
 def test_other_calls_still_retry_a_500():
     """Only the playlist add is exempt: a read that gets a 503 is retried and then succeeds."""
 

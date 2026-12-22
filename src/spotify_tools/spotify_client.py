@@ -338,12 +338,13 @@ class RealSpotifyClient(SpotifyInterface):
 
         return scored
 
-    def _iter_playlist_pages(self, page, label):
+    def _iter_playlist_pages(self, page, label, strict=False):
         """Yield page, then each following page via 'next', until the walk ends.
 
         A RateLimitAbort or SearchBudgetExhausted propagates. Any other error ends the walk
         and logs a warning built from label ({page} is the 1-based page that failed to
-        advance), or stays silent when label is None.
+        advance), or stays silent when label is None. strict=True re-raises that error instead,
+        for a caller that would act on the pages it has (a partial set must not look complete).
         """
         page_num = 0
         while page:
@@ -356,6 +357,8 @@ class RealSpotifyClient(SpotifyInterface):
             except (RateLimitAbort, SearchBudgetExhausted):
                 raise  # a block or a used-up budget must stop the run, not just end this page walk
             except Exception as e:
+                if strict:
+                    raise
                 if label is not None:
                     logging.warning(f"{label.format(page=page_num)}: {e}")
                 return
@@ -375,7 +378,8 @@ class RealSpotifyClient(SpotifyInterface):
         unplayable = 0
         no_track = 0
         extra = 0
-        for page in self._iter_playlist_pages(page, "Pagination stopped at page {page}"):
+        # strict: get_playlist_uris feeds dedupe and the sync plan, so a partial set must raise, not return.
+        for page in self._iter_playlist_pages(page, "Pagination stopped at page {page}", strict=True):
             items = page.get("items") or []
             for item in items:
                 track = _get_track_obj(item) if item else None
