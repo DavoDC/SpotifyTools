@@ -316,10 +316,13 @@ def test_call_cap_refuses_the_next_call_once_the_hour_is_full(tmp_path, clock, m
 
 def test_call_cap_env_above_800_is_clamped_with_a_warning(tmp_path, clock, monkeypatch, caplog):
     monkeypatch.setenv("SPOTIFY_CALL_HOURLY_CAP", "5000")
+    ledger = tmp_path / "c.json"
     with caplog.at_level(logging.WARNING):
-        b = CallBudget(str(tmp_path / "c.json"), now=clock)
-    for _ in range(800):
-        b.record()
+        b = CallBudget(str(ledger), now=clock)
+    # 799 attempts already in the ledger, written in one go (800 locked saves took ~38s).
+    # The 800th slot is a real reserve() call, so the boundary is still exercised.
+    ledger.write_text(json.dumps({"timestamps": [clock.t] * 799, "folded": []}), encoding="utf-8")
+    assert b.reserve()
     assert not b.allowed()
     assert "SPOTIFY_CALL_HOURLY_CAP" in caplog.text
 
