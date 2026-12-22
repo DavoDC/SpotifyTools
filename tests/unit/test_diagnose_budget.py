@@ -98,11 +98,47 @@ def test_rate_limit_stops_further_calls(monkeypatch, tmp_path, blocked_method, e
     monkeypatch.setattr(diagnose, "LOG_FILE", str(log_path))
     monkeypatch.setattr(diagnose, "SILENT", True)
 
-    diagnose._run_diagnostics()
+    with pytest.raises(SystemExit) as exc:
+        diagnose._run_diagnostics()
 
+    assert exc.value.code == 3, "a rate limit must exit with code 3 so run.sh stops the sync"
     assert seen == expected_calls, f"calls kept going after a rate limit: {seen}"
     with open(log_path, encoding="utf-8") as f:
         log = f.read()
     assert "RATE LIMITED" in log, log
     assert "Retry-After 3600 too long" in log, log
     assert "Log:" in log, log
+
+
+def test_ownership_skips_null_playlist_entries(monkeypatch, tmp_path):
+    target = "p1"
+    canned = {
+        "current_user": {"id": "u1", "display_name": "U"},
+        "current_user_playlists": {"items": [None, {"id": target, "name": "x"}]},
+        "playlist": {"name": "x", "public": False, "owner": {"id": "u1"},
+                     "items": {"total": 0, "items": []}},
+    }
+
+    class FakeClient:
+        def __init__(self, config):
+            self._sp = object()
+
+    def recorder(sp, method, *args, **kwargs):
+        return canned[method]
+
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({"spotify_playlist_id": target}), encoding="utf-8")
+    log_path = tmp_path / "diagnose.log"
+
+    monkeypatch.setattr(diagnose, "RealSpotifyClient", FakeClient)
+    monkeypatch.setattr(diagnose, "_retry_call", recorder)
+    monkeypatch.setattr(diagnose, "CONFIG_PATH", str(config_path))
+    monkeypatch.setattr(diagnose, "LOG_FILE", str(log_path))
+    monkeypatch.setattr(diagnose, "SILENT", True)
+
+    diagnose._run_diagnostics()
+
+    with open(log_path, encoding="utf-8") as f:
+        log = f.read()
+    assert "Found: x" in log, log
+    assert "FAIL" not in log, log

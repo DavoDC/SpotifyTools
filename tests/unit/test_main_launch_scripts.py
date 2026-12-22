@@ -50,6 +50,17 @@ def test_run_sh_announces_launch_check_around_diagnose():
     assert b"\r" not in _read("run.sh"), "run.sh has CR characters, expected LF"
 
 
+def test_run_sh_stops_sync_only_on_rate_limit_exit():
+    lines = _read("run.sh").decode("ascii").splitlines()
+    diag = next(i for i, l in enumerate(lines) if "spotify_tools.diagnose" in l)
+    main = next(i for i, l in enumerate(lines) if "spotify_tools.main" in l)
+    block = lines[diag + 1:main]
+    assert any(l.strip().startswith('if [ "$diag_rc" -eq 3 ]; then') for l in block), \
+        "run.sh does not test diagnose exit code 3"
+    assert any(l.strip().startswith("fail ") and l.rstrip().endswith(" 3") for l in block), \
+        "rate-limit exit does not call fail with code 3 before the sync"
+
+
 def test_run_sh_prints_no_done_message():
     assert "done" not in _read("run.sh").decode("ascii").lower()
 

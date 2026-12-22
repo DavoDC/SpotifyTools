@@ -65,7 +65,7 @@ def _run_checks(sp, playlist_id):
     out("\n[2] Playlist ownership")
     def check_ownership():
         playlists = _retry_call(sp, "current_user_playlists", limit=50)
-        found = next((p for p in playlists["items"] if p["id"] == playlist_id), None)
+        found = next((p for p in playlists["items"] if p and p["id"] == playlist_id), None)
         if not found:
             raise Exception(f"Playlist {playlist_id} not found in your playlists")
         return f"Found: {found['name']}"
@@ -138,15 +138,21 @@ def _run_diagnostics():
 
     playlist_id = config.get("spotify_playlist_id", "MISSING")
 
+    rate_limited = False
     try:
         _run_checks(sp, playlist_id)
     except RateLimitAbort:
+        rate_limited = True
         out("\nStopped early: Spotify rate limit. No further Spotify calls were made this run.")
 
     out(f"\nLog: {LOG_FILE}")
 
     if not SILENT:
         input("\nPress Enter to exit...")
+
+    # Exit 3 tells run.sh to skip the sync: a rate limit blocks the sync too.
+    if rate_limited:
+        sys.exit(3)
 
 
 if __name__ == "__main__":
