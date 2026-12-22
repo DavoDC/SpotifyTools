@@ -156,3 +156,25 @@ def test_a_block_is_saved_even_when_the_lock_cannot_be_taken(tmp_path, monkeypat
         b.on_block()
     assert b.caps() == (sb.HOURLY_CAP // 2, sb.DAILY_CAP // 2)
     assert "cap state" in caplog.text.lower()
+
+
+def test_a_pending_file_that_cannot_be_removed_is_folded_once(tmp_path, monkeypatch):
+    path = str(tmp_path / "s.json")
+    monkeypatch.setattr(sb, "LOCK_TIMEOUT_S", 0.05)
+    # One attempt lands in a pending file because the lock is held elsewhere.
+    with sb._file_lock(path) as held:
+        assert held
+        sb.SearchBudget(path, now=_clock).record()
+    real_remove = os.remove
+
+    def remove(target, *args, **kwargs):
+        if ".pending" in os.path.basename(target):
+            raise PermissionError("in use")
+        real_remove(target, *args, **kwargs)
+
+    monkeypatch.setattr(sb.os, "remove", remove)
+    # Five more attempts, each a locked save that folds the same undeletable pending file in again.
+    for _ in range(5):
+        sb.SearchBudget(path, now=_clock).record()
+    assert len(_stamps(path)) == 6
+    assert len(sb.SearchBudget(path, now=_clock)._read()) == 6

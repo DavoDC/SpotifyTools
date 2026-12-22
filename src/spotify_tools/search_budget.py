@@ -19,7 +19,9 @@ Call ledger (RATE-6): data/call_ledger.json holds the same shape for every non-s
 attempt. CallBudget allows 400 per rolling hour by default; SPOTIFY_CALL_HOURLY_CAP sets the
 ceiling, clamped to 800, with no unlimited mode. It has no adaptive halving.
 
-Ledger: data/search_ledger.json holds {"timestamps": [epoch seconds, ...]}.
+Ledger: data/search_ledger.json holds {"timestamps": [epoch seconds, ...], "folded": [pending file names]}.
+"folded" lists the <ledger>.<id>.pending files already counted in "timestamps", so a pending file that
+cannot be deleted is never counted twice.
 Cap state: data/cap_state.json holds {"hourly", "daily", "changed_at"}; a
 missing or unusable file means the ceilings apply.
 A missing or corrupt ledger counts as empty. Saves go to a temp file that is
@@ -212,29 +214,50 @@ class _RollingLedger:
         return glob.glob(glob.escape(self._path) + ".*.pending")
 
     def _read(self, pending: list[str] | None = None) -> list[float]:
-        """Every saved attempt: the pending files, then the ledger.
+        """Every saved attempt not already counted in the ledger."""
+        return self._collect(self._pending_files() if pending is None else pending)[0]
 
-        That order matters: a save replaces the ledger before it deletes what it folded in.
+    def _collect(self, pending: list[str]) -> tuple[list[float], list[str]]:
+        """(attempts, folded): the attempts to count, and the names of the pending files now counted in the ledger.
+
+        Pending files are read before the ledger: a save replaces the ledger before it deletes what it folded in.
+        A pending file the ledger already lists in "folded" is counted once, through the ledger, never again.
+        A pending file that cannot be read is neither counted nor listed, so it is not deleted either.
         """
-        if pending is None:
-            pending = self._pending_files()
-        stamps = []
-        for path in pending + [self._path]:
-            stamps += self._read_file(path)
-        return stamps
+        loaded = {path: self._read_file(path) for path in pending}
+        ledger = self._read_file(self._path)
+        stamps, already = (ledger[0], ledger[1]) if ledger else ([], [])
+        folded = []
+        for path in pending:
+            name = os.path.basename(path)
+            if loaded[path] is None:
+                if name in already:
+                    folded.append(name)  # counted through the ledger; keep it listed while the file exists
+                continue
+            if name not in already:
+                stamps = stamps + loaded[path][0]
+            folded.append(name)
+        return stamps, folded
 
     @staticmethod
-    def _read_file(path: str) -> list[float]:
+    def _read_file(path: str) -> tuple[list[float], list[str]] | None:
+        """(attempts, folded names) from one file; None when it cannot be read. A corrupt file is empty."""
         try:
             with open(path, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
-        except (OSError, ValueError):
-            return []
-        stamps = data.get("timestamps") if isinstance(data, dict) else None
-        if not isinstance(stamps, list):
-            return []
-        return [float(t) for t in stamps
-                if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)]
+        except OSError:
+            return None
+        except ValueError:
+            return [], []
+        if not isinstance(data, dict):
+            return [], []
+        raw = data.get("timestamps")
+        stamps = [float(t) for t in raw
+                  if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)] \
+            if isinstance(raw, list) else []
+        names = data.get("folded")
+        folded = [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
+        return stamps, folded
 
     def blocked_until(self) -> float | None:
         """Epoch second when the next attempt becomes allowed, or None when one is allowed now."""
@@ -261,16 +284,18 @@ class _RollingLedger:
         with _file_lock(self._path) as held:
             if held:
                 pending = self._pending_files()
-                keep = [t for t in self._read(pending) + self._unsaved if t > now - self.KEEP_S]
+                stamps, folded = self._collect(pending)
+                keep = [t for t in stamps + self._unsaved if t > now - self.KEEP_S]
                 try:
-                    atomic_write_json(self._path, {"timestamps": keep})
+                    atomic_write_json(self._path, {"timestamps": keep, "folded": folded})
                 except OSError as e:
                     logging.warning(f"Could not save {self.LABEL} {self._path}: {e}")
                 else:
                     self._unsaved = []
                     for path in pending:
-                        with contextlib.suppress(OSError):
-                            os.remove(path)  # left behind, it is only counted twice
+                        if os.path.basename(path) in folded:
+                            with contextlib.suppress(OSError):
+                                os.remove(path)  # left behind, it is listed in "folded" and never counted again
                     return
             else:
                 logging.warning(f"Could not lock {self.LABEL} {self._path}; saving the attempt beside it")
