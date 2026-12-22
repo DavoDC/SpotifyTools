@@ -126,14 +126,40 @@ def test_retry_does_not_sleep_after_the_final_timeout(monkeypatch):
     assert sleeps == [5 * (n + 1) for n in range(sc.MAX_RETRY - 1)]
 
 
-def test_retry_does_not_sleep_after_the_final_429(monkeypatch):
+def test_retry_sleeps_the_capped_wait_after_a_final_429(monkeypatch):
+    """A 429 on the last attempt still waits its Retry-After (capped) before the call gives up."""
     sleeps = _record_sleeps(monkeypatch)
     monkeypatch.setattr(sc, "ABORT_CONSECUTIVE_429", 99)  # keep the abort out of the way: this is the retry loop's end
     sp = _AlwaysFailSp(_status(429, {"Retry-After": "1"}))
     with pytest.raises(RuntimeError, match="failed after"):
         sc._retry_call(sp, "playlist", "pl")
     assert sp.calls == sc.MAX_RETRY
-    assert sleeps == [2] * (sc.MAX_RETRY - 1)
+    assert sleeps == [2] * sc.MAX_RETRY
+
+
+class _ScriptedSp:
+    """Each playlist call raises the next scripted error; the calls are counted."""
+
+    def __init__(self, errors):
+        self.errors = list(errors)
+        self.calls = 0
+
+    def playlist(self, *a, **k):
+        self.calls += 1
+        raise self.errors.pop(0)
+
+
+def test_retry_waits_out_a_final_429_after_503s(monkeypatch):
+    """Mixed run: 503 on every attempt but the last, then a 429 with Retry-After 60 on the last.
+    The 503 waits keep their 2**n schedule; the final 429 waits min(60 + 1, 30) = 30 before raising."""
+    sleeps = _record_sleeps(monkeypatch)
+    monkeypatch.setattr(sc, "ABORT_CONSECUTIVE_429", 99)
+    errors = [_status(503)] * (sc.MAX_RETRY - 1) + [_status(429, {"Retry-After": "60"})]
+    sp = _ScriptedSp(errors)
+    with pytest.raises(RuntimeError, match="failed after"):
+        sc._retry_call(sp, "playlist", "pl")
+    assert sp.calls == sc.MAX_RETRY
+    assert sleeps == [2 ** n for n in range(sc.MAX_RETRY - 1)] + [sc.MAX_RETRY_AFTER_S]
 
 
 class _PagedSp:
