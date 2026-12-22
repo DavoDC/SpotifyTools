@@ -4,7 +4,7 @@ import json
 import os
 import tempfile
 
-from spotify_tools.config import CONFIG_PATH, load_config, validate_config
+from spotify_tools.config import CONFIG_PATH, load_config, resolve_library_path, validate_config
 
 
 FULL_CONFIG = {
@@ -71,4 +71,34 @@ def test_validate_config_catches_all_missing():
 def test_validate_config_returns_only_missing():
     cfg = {**FULL_CONFIG, "audiomirror_path": ""}
     missing = validate_config(cfg)
-    assert missing == ["audiomirror_path"]
+    assert missing == ["library_path"]
+
+
+def test_validate_config_accepts_library_path_alone():
+    cfg = {k: v for k, v in FULL_CONFIG.items() if k != "audiomirror_path"}
+    cfg["library_path"] = "/library"
+    assert validate_config(cfg) == []
+
+
+def test_validate_config_accepts_legacy_audiomirror_path_alone():
+    assert validate_config(FULL_CONFIG) == []
+
+
+# ── library path resolution ──────────────────────────────────────────────────
+
+def test_resolve_library_path_prefers_library_path():
+    cfg = {"library_path": "/new", "audiomirror_path": "/legacy"}
+    assert resolve_library_path(cfg) == "/new"
+
+
+def test_resolve_library_path_falls_back_to_audiomirror_path():
+    assert resolve_library_path({"audiomirror_path": "/legacy"}) == "/legacy"
+
+
+def test_resolve_library_path_empty_when_neither_set():
+    assert resolve_library_path({}) == ""
+
+
+def test_resolve_library_path_ignores_empty_library_path():
+    cfg = {"library_path": "", "audiomirror_path": "/legacy"}
+    assert resolve_library_path(cfg) == "/legacy"

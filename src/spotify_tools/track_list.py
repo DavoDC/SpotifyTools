@@ -1,0 +1,111 @@
+"""Load a track list from a library directory, a JSON file, or a CSV file.
+
+Every source yields the same track dict shape that xml_parser.parse_library returns.
+A JSON or CSV row needs "artist" and "title"; other fields are optional. Bad rows are
+skipped with a [WARN] line, never raised.
+"""
+
+import csv
+import json
+import os
+
+from spotify_tools.xml_parser import parse_library
+
+
+def load_tracks(path: str) -> list[dict]:
+    """Directory: parse_library unchanged. .json: a list of objects. .csv: a header row then one track per row."""
+    if os.path.isdir(path):
+        return parse_library(path)
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".json":
+        return _load_json(path)
+    if ext == ".csv":
+        return _load_csv(path)
+    raise ValueError(f"Unsupported track list {os.path.basename(path)}: expected a directory, .json or .csv")
+
+
+def _load_json(path: str) -> list[dict]:
+    name = os.path.basename(path)
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+    except ValueError as e:  # JSONDecodeError and UnicodeDecodeError are both ValueError
+        print(f"  [WARN] Failed to read {name}: {e}")
+        return []
+    if not isinstance(data, list):
+        print(f"  [WARN] {name}: expected a JSON list of track objects")
+        return []
+    tracks = []
+    for index, raw in enumerate(data, start=1):
+        where = f"{name} item {index}"
+        if not isinstance(raw, dict):
+            print(f"  [WARN] Skipped {where}: not an object")
+            continue
+        track = _build_track(raw.get("artist"), raw.get("title"), raw.get("album"),
+                             raw.get("year"), raw.get("duration_ms"), name, where)
+        if track:
+            tracks.append(track)
+    return tracks
+
+
+def _load_csv(path: str) -> list[dict]:
+    name = os.path.basename(path)
+    tracks = []
+    try:
+        with open(path, encoding="utf-8-sig", newline="") as fh:
+            reader = csv.DictReader(fh)
+            headers = {_key(h) for h in (reader.fieldnames or [])}
+            if not {"artist", "title"} <= headers:
+                print(f"  [WARN] {name}: header row must include artist and title columns")
+                return []
+            for row in reader:
+                fields = {_key(k): v for k, v in row.items()}
+                track = _build_track(fields.get("artist"), fields.get("title"), fields.get("album"),
+                                     fields.get("year"), fields.get("duration_ms"), name,
+                                     f"{name} line {reader.line_num}")
+                if track:
+                    tracks.append(track)
+    except (csv.Error, ValueError) as e:
+        print(f"  [WARN] Stopped reading {name}: {e}")
+    return tracks
+
+
+def _key(name) -> str:
+    return (name or "").strip().lower()
+
+
+def _text(value) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return ""
+
+
+def _duration_ms(value):
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    text = _text(value)
+    if text and all(c in "0123456789" for c in text):  # ASCII digits only, as in xml_parser
+        return int(text)
+    return None
+
+
+def _build_track(artist, title, album, year, duration, source_file: str, where: str):
+    artist_text = _text(artist)
+    title_text = _text(title)
+    all_artists = [a.strip() for a in artist_text.split(";") if a.strip()]
+    if not all_artists or not title_text:
+        print(f"  [WARN] Skipped {where}: artist and title are required")
+        return None
+    return {
+        "title": title_text,
+        "primary_artist": all_artists[0],
+        "all_artists": all_artists,
+        "album": _text(album),
+        "year": _text(year) or None,
+        "duration_ms": _duration_ms(duration),
+        "source_file": source_file,
+    }
