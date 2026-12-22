@@ -119,3 +119,42 @@ def test_reset_exhausted_empty_history():
     from spotify_tools.main import reset_exhausted_tracks
     history = {"version": 2, "tracks": {}}
     assert reset_exhausted_tracks(history) == 0
+
+
+# ── partial remove: count only what Spotify really removed ───────────────────
+
+def test_partial_remove_counts_only_tracks_actually_removed():
+    import json
+    import tempfile
+    from spotify_tools.spotify_interface import RemoveResult
+    from spotify_tools.main import run_pipeline
+    from spotify_tools.history_store import HistoryStore
+    from spotify_tools.spotify_simulator import SimulatedSpotifyClient
+
+    fixtures = os.path.join(os.path.dirname(os.path.dirname(__file__)), "fixtures")
+    with open(os.path.join(fixtures, "golden_spotify_responses.json"), encoding="utf-8") as f:
+        fixture = json.load(f)
+    stale = [f"spotify:track:stale{i}" for i in range(150)]
+    fixture["initial_playlist"] = stale
+
+    class PartialRemoveClient(SimulatedSpotifyClient):
+        def remove_tracks(self, playlist_id, uris):
+            # Spotify removed the first batch of 100, then failed on the second batch of 50.
+            return RemoveResult(removed_count=100, failed=True)
+
+    with tempfile.TemporaryDirectory() as d:
+        history_path = os.path.join(d, "history.json")
+        config = {
+            "spotify_client_id": "test", "spotify_client_secret": "test",
+            "spotify_redirect_uri": "http://localhost:8888", "spotify_playlist_id": "test_playlist",
+            "audiomirror_path": os.path.join(fixtures, "golden_library"),
+        }
+        summary = run_pipeline(
+            client=PartialRemoveClient(fixture_data=fixture), config=config,
+            history_store=HistoryStore(history_path), history_path=history_path,
+            report_dir=os.path.join(d, "reports"), search_delay=0, interactive=False,
+        )
+
+    assert summary["removed"] == 100
+    # The 50 tracks Spotify kept stay in the playlist set; the 100 it removed are gone from it.
+    assert len(set(stale) & summary["playlist_uris"]) == 50

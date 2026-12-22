@@ -467,8 +467,10 @@ def _run_pipeline(client: SpotifyInterface,
     if plan.to_remove:
         print(f"\n  Removing {len(plan.to_remove)} tracks not in library...")
         result = client.remove_tracks(playlist_id, plan.to_remove)
-        removed_uris = plan.to_remove
-        for uri in plan.to_remove:
+        # remove_tracks deletes in order in batches and stops at the first failed batch, so the
+        # removed tracks are exactly the first removed_count of the plan.
+        removed_uris = plan.to_remove[:result.removed_count]
+        for uri in removed_uris:
             playlist_uris.discard(uri)
         logging.info(f"  Removed {result.removed_count} tracks")
 
