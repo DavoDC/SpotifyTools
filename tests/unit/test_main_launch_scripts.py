@@ -1,0 +1,57 @@
+"""Launch scripts must not discard a failure: checked cd, python's exit code kept, no 'done' after failure."""
+import os
+import re
+
+SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "scripts")
+
+
+def _read(name):
+    with open(os.path.join(SCRIPTS, name), "rb") as f:
+        return f.read()
+
+
+def _lines(name):
+    return _read(name).decode("ascii").split("\r\n") if b"\r\n" in _read(name) else _read(name).decode("ascii").split("\n")
+
+
+def test_bat_files_are_ascii_and_crlf():
+    for name in ("run.bat", "open_playlist.bat"):
+        data = _read(name)
+        assert all(b < 128 for b in data), f"{name} has non-ASCII bytes"
+        assert b"\r\n" in data, f"{name} lacks CRLF"
+        assert not re.search(rb"(?<!\r)\n", data), f"{name} has bare LF"
+
+
+def test_run_sh_checks_cd_and_keeps_python_exit_code():
+    text = _read("run.sh").decode("ascii")
+    cd_line = next(l for l in text.splitlines() if l.startswith("cd "))
+    assert "|| " in cd_line, "cd failure is not checked"
+    assert "rc=$?" in text, "python exit code is discarded"
+    assert 'fail "spotify_tools.main exited with code $rc" "$rc"' in text, "script does not exit with python's code"
+
+
+def test_run_sh_prints_no_done_message():
+    assert "done" not in _read("run.sh").decode("ascii").lower()
+
+
+def test_run_bat_checks_terminal_launch():
+    lines = _lines("run.bat")
+    launch = next(i for i, l in enumerate(lines) if l.startswith("wt.exe"))
+    assert any(l.strip().startswith("if errorlevel 1") for l in lines[launch + 1:launch + 3]), \
+        "wt.exe failure is not checked"
+
+
+def test_open_playlist_checks_cd_and_python_exit_code():
+    lines = _lines("open_playlist.bat")
+    cd = next(i for i, l in enumerate(lines) if l.startswith("cd /d"))
+    assert lines[cd + 1].strip().startswith("if errorlevel 1"), "cd failure is not checked"
+    py = next(i for i, l in enumerate(lines) if "-m spotify_tools.open_playlist" in l)
+    tail = "\n".join(lines[py + 1:py + 4])
+    assert "%ERRORLEVEL%" in tail or "%RC%" in tail, "python exit code is discarded"
+
+
+def test_open_playlist_done_only_on_success():
+    lines = _lines("open_playlist.bat")
+    done = next(i for i, l in enumerate(lines) if "open_playlist done" in l)
+    failure_exit = [i for i, l in enumerate(lines) if l.strip() == "exit /b %RC%"]
+    assert failure_exit and failure_exit[0] < done, "done is printed without a failure exit first"

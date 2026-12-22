@@ -7,6 +7,7 @@ Orchestrates the 4-stage playlist sync pipeline:
   Stage 4: Apply changes (add/remove/report)
 """
 
+import json
 import logging
 import os
 import random
@@ -807,16 +808,21 @@ def main():
     prompt = "--no-prompt" not in sys.argv
     status_file = _status_file_from_argv(sys.argv)
 
-    config = load_config(CONFIG_PATH)
+    try:
+        config = load_config(CONFIG_PATH)
+    except json.JSONDecodeError as e:
+        print(f"\nERROR: Config is not valid JSON at {CONFIG_PATH}: {e}")
+        _pause(prompt)
+        sys.exit(1)
     if not config:
         print(f"\nERROR: Config not found at {CONFIG_PATH}")
         _pause(prompt)
-        return
+        sys.exit(1)
     missing = validate_config(config)
     if missing:
         print(f"\nERROR: Config missing keys: {missing}")
         _pause(prompt)
-        return
+        sys.exit(1)
 
     print(f"\n{'='*60}")
     print(f"  SpotifyTools")
