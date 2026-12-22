@@ -21,13 +21,17 @@ sys.path.insert(0, SRC_DIR)
 from spotify_tools.config import load_config, CONFIG_PATH
 from spotify_tools.spotify_client import RealSpotifyClient
 from spotify_tools.paths import REPO_ROOT
+from spotify_tools.atomic_io import atomic_write_json
 from spotify_tools.spotify_interface import track_url  # re-exported: public name
 
 CACHE_DIR = os.path.join(REPO_ROOT, "data", "playlist_cache")
 LOG_FILE = os.path.join(REPO_ROOT, "data", "logs", "open_playlist.log")
 
+logger = logging.getLogger(__name__)
+
 
 def _setup_logging():
+    """Configure the root logger for the CLI run. Called from main() only, never at import."""
     os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
     logger = logging.getLogger()
     logger.setLevel(logging.DEBUG)
@@ -48,13 +52,17 @@ def _setup_logging():
     return logging.getLogger(__name__)
 
 
-logger = _setup_logging()
+_PLAYLIST_ID_RE = re.compile(r"[A-Za-z0-9]+")
 
 
 def extract_playlist_id(value: str) -> str:
-    """Accept raw ID or Spotify URL, return playlist ID."""
-    match = re.search(r'playlist/([A-Za-z0-9]+)', value)
-    return match.group(1) if match else value.strip()
+    """Reduce a URL, spotify:playlist: URI or bare ID to the ID. Raises ValueError if it is not plain alphanumeric."""
+    value = value.strip()
+    match = re.search(r'playlist[/:]([A-Za-z0-9]+)', value)
+    candidate = match.group(1) if match else value
+    if not _PLAYLIST_ID_RE.fullmatch(candidate):
+        raise ValueError("not a Spotify playlist URL, URI or ID")
+    return candidate
 
 
 def _cache_path(playlist_id: str) -> str:
@@ -63,18 +71,26 @@ def _cache_path(playlist_id: str) -> str:
 
 
 def _load_cache(playlist_id: str) -> list | None:
+    """Return the cached track list, or None (refetch) if the file is missing, corrupt or not a list."""
     path = _cache_path(playlist_id)
-    if os.path.exists(path):
-        logger.info(f"Loading from cache: {path}")
-        with open(path) as f:
-            return json.load(f)
-    return None
+    if not os.path.exists(path):
+        return None
+    logger.info(f"Loading from cache: {path}")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        logger.warning(f"Cache unreadable, refetching: {path}")
+        return None
+    if not isinstance(data, list):
+        logger.warning(f"Cache is not a list, refetching: {path}")
+        return None
+    return data
 
 
 def _save_cache(playlist_id: str, tracks: list):
     path = _cache_path(playlist_id)
-    with open(path, "w") as f:
-        json.dump(tracks, f, indent=2)
+    atomic_write_json(path, tracks, indent=2)
     logger.info(f"Cached {len(tracks)} tracks to {path}")
 
 
@@ -91,12 +107,17 @@ def format_track_lines(tracks: list[tuple[str, str]]) -> list[str]:
 
 
 def main():
+    _setup_logging()
     raw = input("\nEnter Spotify playlist URL: ").strip()
     if not raw:
         print("No input provided.")
         sys.exit(1)
 
-    playlist_id = extract_playlist_id(raw)
+    try:
+        playlist_id = extract_playlist_id(raw)
+    except ValueError:
+        print("Not a Spotify playlist URL, spotify:playlist: URI or ID (letters and digits only).")
+        sys.exit(1)
     logger.info(f"Playlist ID: {playlist_id}")
     logger.info(f"Log: {LOG_FILE}")
 
