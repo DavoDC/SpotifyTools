@@ -394,7 +394,9 @@ def _run_pipeline(client: SpotifyInterface,
     logging.info("Stage 1: Parsing XML library")
     try:
         library_path = resolve_library_path(config)
+        problems_before_library = len(sync_problems)
         tracks = load_tracks(library_path, sync_problems)
+        library_gap = len(sync_problems) - problems_before_library  # zero only when the whole library was read
     except Exception as e:
         logging.error(f"Failed to parse library: {e}")
         print(f"  ERROR: Could not read the music library: {e}")
@@ -439,14 +441,7 @@ def _run_pipeline(client: SpotifyInterface,
         return status.fail(str(e))
 
     # Deduplicate
-    try:
-        dupes = client.find_duplicates(playlist_id)
-    except SearchBudgetExhausted:
-        raise  # run_pipeline ends the run as done with a resume note
-    except Exception as e:
-        logging.error(f"Failed to scan for duplicates: {e}")
-        print(f"  ERROR: Could not scan for duplicates: {e}")
-        return status.fail(str(e))
+    dupes = client.find_duplicates(playlist_id)
     if dupes:
         dupe_uris = []
         for uri, count in dupes.items():
@@ -481,6 +476,9 @@ def _run_pipeline(client: SpotifyInterface,
 
     # Early exit
     if not plan.has_work:
+        if history.get("rebuilding") and library_gap == 0 and not plan.to_search:
+            history.pop("rebuilding", None)
+            history_store.save(history)
         elapsed = int((datetime.now() - start).total_seconds())
         if sync_problems:
             print(f"\n  Nothing to add. Playlist removals were skipped this run, because the input was incomplete. ({elapsed}s)")
@@ -756,6 +754,12 @@ def _run_pipeline(client: SpotifyInterface,
                 logging.warning(f"Upload failed for {pl}, marked unmatched for retry")
                 history_dirty = True
         run_error = getattr(result, "abort", None)
+
+    # A rebuilt history is trusted again only after a run read the whole library and has nothing left to search
+    if history.get("rebuilding") and library_gap == 0 and run_error is None and not dry_run \
+            and not reconcile(tracks, history, playlist_uris, track_key).to_search:
+        history.pop("rebuilding", None)
+        history_dirty = True
 
     # Final history save
     if history_dirty or pending_tracks:

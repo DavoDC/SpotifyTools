@@ -30,6 +30,7 @@ from spotify_tools.spotify_interface import track_id_from_uri
 
 CURRENT_VERSION = 2
 CORRUPT_COPY_CAP = 10
+REBUILD_PROBLEM = "the history was rebuilt after damage and has not covered the whole library yet"
 
 
 def _is_versionless_v2(data: dict) -> bool:
@@ -70,17 +71,21 @@ class HistoryStore:
         cannot be read (partial input). A true first run (no history or backup file) reports nothing.
         """
         data = self._try_load(self.path)
+        damaged = False
         if data is None:
             if os.path.exists(self.path):
                 self._keep_damaged_copy()
             data = self._try_load(self._backup_path)
             if data is not None:
                 logging.warning("Primary history corrupt/missing, loaded backup")
+                damaged = True
                 if problems is not None:
                     problems.append("history.json was missing or damaged, so the history was loaded from its backup")
             else:
-                if problems is not None and (os.path.exists(self.path) or os.path.exists(self._backup_path)):
-                    problems.append("history.json and its backup could not be read, so the history is empty")
+                if os.path.exists(self.path) or os.path.exists(self._backup_path):
+                    if problems is not None:
+                        problems.append("history.json and its backup could not be read, so the history is empty")
+                    return self._flag_rebuilding({"version": CURRENT_VERSION, "tracks": {}}, problems)
                 logging.info("No history found, starting fresh")
                 return {"version": CURRENT_VERSION, "tracks": {}}
 
@@ -93,6 +98,16 @@ class HistoryStore:
         elif isinstance(data.get("tracks"), dict):
             data = {**data, "tracks": _drop_non_dict_entries(data["tracks"])}
 
+        if damaged:
+            data = self._flag_rebuilding(data, None)
+        return self._flag_rebuilding(data, problems) if data.get("rebuilding") else data
+
+    @staticmethod
+    def _flag_rebuilding(data: dict, problems: list[str] | None) -> dict:
+        """Mark data as rebuilt after damage (removals stay off until a run covers the library). Adds one problem sentence."""
+        data = {**data, "rebuilding": True}
+        if problems is not None:
+            problems.append(REBUILD_PROBLEM)
         return data
 
     def save(self, history: dict):

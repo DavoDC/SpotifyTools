@@ -258,7 +258,7 @@ def test_load_returns_empty_when_both_corrupt():
     store = HistoryStore(path)
     result = store.load()
 
-    assert result == {"version": CURRENT_VERSION, "tracks": {}}
+    assert result == {"version": CURRENT_VERSION, "tracks": {}, "rebuilding": True}
 
 
 # ── save ─────────────────────────────────────────────────────────────────────

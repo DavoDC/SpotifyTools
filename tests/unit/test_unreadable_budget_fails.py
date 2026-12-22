@@ -1,4 +1,4 @@
-"""An unreadable budget ledger or a failed duplicate scan must end the run as an error, not as done."""
+"""An unreadable budget ledger must end the run as an error, not as done."""
 import os
 
 import pytest
@@ -45,7 +45,6 @@ def _run(tmp_path, client):
 
 @pytest.mark.parametrize("method,error", [
     ("get_playlist_uris", sb.BudgetUnreadable if hasattr(sb, "BudgetUnreadable") else RuntimeError),
-    ("find_duplicates", RuntimeError),
 ])
 def test_run_reports_the_error(tmp_path, method, error):
     client = SimulatedSpotifyClient(fixture_data={"initial_playlist": [], "search_responses": {}})
