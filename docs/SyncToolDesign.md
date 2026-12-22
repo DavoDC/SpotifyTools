@@ -141,7 +141,7 @@ Both issues below were fixed; see the "Resolved" section of CLAUDE.md. They are 
 - `main.py` stops the search stage on `RateLimitAbort`, still uploads what was matched and saves history, then writes status `error` with the reason. History is saved every `SAVE_INTERVAL` searches, so a later run resumes instead of restarting.
 - Cold start (2026-11-28): a run with no successful call yet aborts after 2 consecutive 429s (`ABORT_CONSECUTIVE_429_COLD`), so probing a block costs 2 requests, not 5.
 - Bounded runs (2026-11-28): a run searches at most `MAX_SEARCHES_PER_RUN` (300, env `SPOTIFY_MAX_SEARCHES`, 0 = no cap) tracks and ends `done`; history resumes the rest. The first block came after 650 continuous searches, so no single burst now gets near that.
-- Pace (2026-11-28): `main.SEARCH_DELAY_S` is 2.0 s (was 0.5, about 1.4 s per search in practice, about 3 s now). Slower only; never faster.
+- Pace (2026-11-28): `main.SEARCH_DELAY_S` is 2.0 s (was 0.5, about 1.4 s per search in practice, about 3 s now). Each pause is lengthened by a random 0 to 30 percent (`search_pause`), so a gap runs 2.0 to 2.6 s. Slower only; never faster.
 - A caller should pause Run sync for 4 hours after a rate-limited run. Spotify gives no figure; 4 h is a judgement. Measured 2026-11-29: the 2026-11-27 block lasted 20.5 to 45.9 h, so the 4 h pause only throttles probing (2 requests each); it is not the block length, and the search budget is what keeps a recovered run safe.
 - The pause is the later of that 4 h and auto-sync's own next retry time (`next_ok_at`), so Sync now cannot probe a block that auto-sync is deliberately waiting out.
 - Recommended recovery for an automatic caller: failure waits are 4 h doubling to 12 h (a probe costs 2 requests, so a short cap finds the unblock soon); a failed run that still advanced history does not double the wait; a clean chunk is followed by another after 30 min while tracks remain unsearched, and by 6 h once caught up. So when the block lifts the catch-up finishes in a few hours of small bursts.
@@ -161,7 +161,7 @@ Since the unblock (2026-11-29, 19:47 to 22:10): zero 429s across three runs on t
 
 **Remaining risks (premortem 2026-11-28, confidence 7 of 10).** (1) The 400 a day ceiling is 43 percent under the observed 700 wall (it was 14 percent under at 600), and the ramp returns to it after clean days. (2) Fixed 2026-11-28: other calls now have their own hourly budget (400, `data/call_ledger.json`, env `SPOTIFY_CALL_HOURLY_CAP`, max 800); `main.py` does not yet catch that exhaustion outside the search stage, so such a run ends in error instead of `done`. (3) The budget is per machine but Spotify's quota is per client ID, so a second user's machine spends the same allowance unseen. (4) Fixed 2026-11-28: an `unblock` line now needs two search successes in a row, so one lucky search no longer halves the caps twice. (5) Deleting `data/` resets the ledger to empty. (6) The root assumption, that our own volume causes the blocks, is unproven; an app-level restriction on development-mode apps would not respond to any pacing. Nothing reaches 9 of 10 until a block's length and trigger are measured.
 
-**Not built yet (backlog).** Jitter on the pace; caching NONE results (about 21% of searches are NONE and each costs a second fallback search); a single probe search before a full run.
+**Not built yet (backlog).** Caching NONE results (about 21% of searches are NONE and each costs a second fallback search); a single probe search before a full run.
 
 ### Unicode Artist Name Bug (resolved)
 

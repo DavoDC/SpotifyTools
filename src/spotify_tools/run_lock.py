@@ -2,8 +2,9 @@
 
 The lock file holds {"pid": <our pid>, "epoch": <seconds when taken>}. acquire()
 creates it with O_CREAT|O_EXCL, so two runs cannot both create it. When the file
-already exists, the lock is taken over only when its holder is dead, the file is
-unreadable, or it is older than STALE_AFTER_S. A live holder is never taken over.
+already exists, the lock is taken over when its holder is dead, the file is
+unreadable, or it is older than STALE_AFTER_S, even if that holder is still alive.
+A lock younger than STALE_AFTER_S whose holder is alive is never taken over.
 
 Liveness: on Windows, os.kill(pid, 0) TERMINATES the process, so this module asks
 the kernel instead (OpenProcess + GetExitCodeProcess). On other systems

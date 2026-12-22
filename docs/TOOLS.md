@@ -97,7 +97,7 @@ Internals:
 
 - The run is split into stages reported to the status file: `parse_library`, `reconcile`, `search`, `finalize` (`main.py:364`, `:385`, `:493`, `:656`).
 - `reconcile` gives up on a track after `MAX_SEARCH_ATTEMPTS` (5) failed searches (`reconciler.py:13`).
-- Searches are paced by `SEARCH_DELAY_S` (2.0 seconds, `main.py:42`). The client adds its own short pause (`spotify_client.py:33`).
+- Searches are paced by `SEARCH_DELAY_S` (2.0 seconds, `main.py:42`), and each pause is lengthened by a random 0 to 30 percent (`search_pause`, `main.py:310`; `SEARCH_JITTER_MAX`, `main.py:44`). The client adds its own short pause (`spotify_client.py:33`).
 - A `Retry-After` longer than 120 seconds is treated as a block and stops the run (`spotify_client.py:100`). The client caps other `Retry-After` sleeps at 30 seconds (`spotify_client.py:34`).
 - `SearchBudgetExhausted` is caught at `main.py:325`, `:393` and `:405`. `BUDGET_NOTE` (`main.py:45`) is the run-summary note used when the rolling budget stops a stage.
 - Stdout and stderr are forced to UTF-8 on Windows (`main.py:771`, `:772`, in `main()`).
