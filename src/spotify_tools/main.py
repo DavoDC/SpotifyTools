@@ -769,6 +769,7 @@ def _run_pipeline(client: SpotifyInterface,
     if budget_note:
         result["note"] = budget_note
     if rate_abort:
+        result["error"] = rate_abort  # a failed run: _exit_code turns this into exit 1
         status.fail(rate_abort)
     else:
         status.finish(_status_summary(result))
@@ -840,14 +841,21 @@ def main():
         _pause(prompt)
         return
     try:
-        _sync(config, simulate, reset_exhausted, prompt, status_file)
+        code = _sync(config, simulate, reset_exhausted, prompt, status_file)
     finally:
         if not simulate:
             run_lock.release(LOCK_PATH)
+    if code:
+        sys.exit(code)
 
 
-def _sync(config: dict, simulate: bool, reset_exhausted: bool, prompt: bool, status_file: str | None):
-    """The sync itself, run only once main() holds the run lock (or is simulating)."""
+def _exit_code(result) -> int:
+    """1 when the run failed (its result carries "error": the status file says error too), else 0."""
+    return 1 if isinstance(result, dict) and "error" in result else 0
+
+
+def _sync(config: dict, simulate: bool, reset_exhausted: bool, prompt: bool, status_file: str | None) -> int:
+    """The sync itself, run only once main() holds the run lock (or is simulating). Returns the exit code."""
     if simulate:
         from spotify_tools.spotify_simulator import SimulatedSpotifyClient
         fixture_path = os.path.join(REPO_ROOT, "tests", "fixtures", "golden_spotify_responses.json")
@@ -861,7 +869,7 @@ def _sync(config: dict, simulate: bool, reset_exhausted: bool, prompt: bool, sta
             print(f"  ERROR: Could not connect to Spotify: {e}")
             print(f"  Tip: Run 'python -m spotify_tools.diagnose' for detailed auth diagnostics.")
             _pause(prompt)
-            return
+            return 1
 
     history_store = HistoryStore(HISTORY_PATH)
 
@@ -874,7 +882,7 @@ def _sync(config: dict, simulate: bool, reset_exhausted: bool, prompt: bool, sta
         else:
             print("\n  No exhausted tracks to reset.")
 
-    run_pipeline(
+    result = run_pipeline(
         client=client,
         config=config,
         history_store=history_store,
@@ -884,6 +892,7 @@ def _sync(config: dict, simulate: bool, reset_exhausted: bool, prompt: bool, sta
         interactive=prompt,
         status_path=status_file,
     )
+    return _exit_code(result)
 
 
 if __name__ == "__main__":
