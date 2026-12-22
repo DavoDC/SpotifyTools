@@ -183,6 +183,12 @@ class HistoryStore:
             if not isinstance(data, dict):
                 logging.warning(f"History file is not a dict: {path}")
                 return None
+            if not data:
+                logging.warning(f"History file is an empty object: {path}")
+                return None
+            if "version" in data and not isinstance(data.get("tracks"), dict):
+                logging.warning(f"History file has no tracks object: {path}")
+                return None
             return data
         except OSError as e:
             if strict:

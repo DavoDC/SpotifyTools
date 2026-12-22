@@ -456,6 +456,18 @@ def _run_pipeline(client: SpotifyInterface,
             print("  WARNING: The duplicate removal failed, so the duplicates were not confirmed removed.")
             sync_problems.append("the duplicate removal did not finish")
         playlist_uris = client.get_playlist_uris(playlist_id)
+        # remove_tracks deletes every copy of a URI, so put one copy back for each duplicated track.
+        missing = [u for u in dupes if u not in playlist_uris]
+        if missing:
+            added = client.add_tracks(playlist_id, missing)
+            playlist_uris.update(added.succeeded)
+            add_abort = getattr(added, "abort", None)
+            if add_abort is not None:
+                print(f"  ERROR: Stopped by a rate limit: {add_abort}")
+                return status.fail(add_abort)  # blocked: no further API call
+            if added.failed:
+                print("  WARNING: A duplicated track could not be added back to the playlist.")
+                sync_problems.append("a duplicated track could not be added back")
         print(f"  Playlist now has {len(playlist_uris)} tracks")
 
     # Compute reconciliation plan
@@ -476,7 +488,7 @@ def _run_pipeline(client: SpotifyInterface,
 
     # Early exit
     if not plan.has_work:
-        if history.get("rebuilding") and library_gap == 0 and not plan.to_search:
+        if history.get("rebuilding") and library_gap == 0 and not plan.to_search and not dry_run:
             history.pop("rebuilding", None)
             history_store.save(history)
         elapsed = int((datetime.now() - start).total_seconds())
