@@ -224,22 +224,31 @@ def _retry_call(sp, method_name: str, *args, retry_transient: bool = True, **kwa
                     _ledger_append("block", reason=reason)
                     raise RateLimitAbort(reason) from e
                 wait = min(retry_after + 1, MAX_RETRY_AFTER_S)
-                logging.warning(f"Rate limited on {method_name} (429), sleeping {wait}s (Retry-After={header if header is not None else 'not sent, assumed 10'}s, capped at {MAX_RETRY_AFTER_S}s)")
-                time.sleep(wait)
+                if attempt + 1 == MAX_RETRY:  # the final attempt: give up now, no backoff after it
+                    logging.warning(f"Rate limited on {method_name} (429) on the final attempt {MAX_RETRY}/{MAX_RETRY}, giving up")
+                else:
+                    logging.warning(f"Rate limited on {method_name} (429), sleeping {wait}s (Retry-After={header if header is not None else 'not sent, assumed 10'}s, capped at {MAX_RETRY_AFTER_S}s)")
+                    time.sleep(wait)
             elif e.http_status in (500, 502, 503, 504):
                 if not retry_transient:
                     raise
                 wait = 2 ** attempt
-                logging.warning(f"Server error {e.http_status} on {method_name}, retry {attempt + 1}/{MAX_RETRY} in {wait}s")
-                time.sleep(wait)
+                if attempt + 1 == MAX_RETRY:
+                    logging.warning(f"Server error {e.http_status} on {method_name} on the final attempt {MAX_RETRY}/{MAX_RETRY}, giving up")
+                else:
+                    logging.warning(f"Server error {e.http_status} on {method_name}, retry {attempt + 1}/{MAX_RETRY} in {wait}s")
+                    time.sleep(wait)
             else:
                 raise
         except req_exc.Timeout:
             if not retry_transient:
                 raise
             wait = 5 * (attempt + 1)
-            logging.warning(f"Timeout on {method_name}, retry {attempt + 1}/{MAX_RETRY} in {wait}s")
-            time.sleep(wait)
+            if attempt + 1 == MAX_RETRY:
+                logging.warning(f"Timeout on {method_name} on the final attempt {MAX_RETRY}/{MAX_RETRY}, giving up")
+            else:
+                logging.warning(f"Timeout on {method_name}, retry {attempt + 1}/{MAX_RETRY} in {wait}s")
+                time.sleep(wait)
     raise RuntimeError(f"{method_name} failed after {MAX_RETRY} attempts")
 
 

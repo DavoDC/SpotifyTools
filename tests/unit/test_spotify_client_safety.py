@@ -89,6 +89,53 @@ def test_playlist_add_is_still_retried_after_a_429():
     assert result.succeeded == uris and result.failed == []
 
 
+class _AlwaysFailSp:
+    """Every playlist call fails with the given error, so _retry_call uses up all its attempts."""
+
+    def __init__(self, error):
+        self.error = error
+        self.calls = 0
+
+    def playlist(self, *a, **k):
+        self.calls += 1
+        raise self.error
+
+
+def _record_sleeps(monkeypatch):
+    calls = []
+    monkeypatch.setattr(sc.time, "sleep", lambda s: calls.append(s))
+    return calls
+
+
+def test_retry_does_not_sleep_after_the_final_server_error(monkeypatch):
+    """The last attempt gives up at once: no backoff is slept after it."""
+    sleeps = _record_sleeps(monkeypatch)
+    sp = _AlwaysFailSp(_status(503))
+    with pytest.raises(RuntimeError, match="failed after"):
+        sc._retry_call(sp, "playlist", "pl")
+    assert sp.calls == sc.MAX_RETRY
+    assert sleeps == [2 ** n for n in range(sc.MAX_RETRY - 1)]
+
+
+def test_retry_does_not_sleep_after_the_final_timeout(monkeypatch):
+    sleeps = _record_sleeps(monkeypatch)
+    sp = _AlwaysFailSp(requests.exceptions.Timeout("slow"))
+    with pytest.raises(RuntimeError, match="failed after"):
+        sc._retry_call(sp, "playlist", "pl")
+    assert sp.calls == sc.MAX_RETRY
+    assert sleeps == [5 * (n + 1) for n in range(sc.MAX_RETRY - 1)]
+
+
+def test_retry_does_not_sleep_after_the_final_429(monkeypatch):
+    sleeps = _record_sleeps(monkeypatch)
+    monkeypatch.setattr(sc, "ABORT_CONSECUTIVE_429", 99)  # keep the abort out of the way: this is the retry loop's end
+    sp = _AlwaysFailSp(_status(429, {"Retry-After": "1"}))
+    with pytest.raises(RuntimeError, match="failed after"):
+        sc._retry_call(sp, "playlist", "pl")
+    assert sp.calls == sc.MAX_RETRY
+    assert sleeps == [2] * (sc.MAX_RETRY - 1)
+
+
 class _PagedSp:
     """Two pages: the second page's fetch fails with the given error."""
 
