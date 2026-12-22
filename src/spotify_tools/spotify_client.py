@@ -162,12 +162,15 @@ def _attempt(func, budget, *args, **kwargs):
         budget.record()
 
 
-def _retry_call(sp, method_name: str, *args, **kwargs):
+def _retry_call(sp, method_name: str, *args, retry_transient: bool = True, **kwargs):
     """Generic retry wrapper for any Spotify API call. Raises RateLimitAbort on a long Retry-After or repeated 429s.
 
     Every attempt passes a budget first: searches the rolling search budget (hourly and daily),
     other calls the call budget (RATE-6, hourly). An attempt over budget raises SearchBudgetExhausted
     with no API call, and each attempt is recorded after it is sent.
+
+    retry_transient=False re-raises a 500/502/503/504 or a timeout at once. Use it for a write whose
+    request may already have been applied, so a re-send cannot apply it twice. A 429 is still retried.
     """
     global _consecutive_429, _any_success, _search_success, _unblock_streak
     import requests.exceptions as req_exc
@@ -213,12 +216,16 @@ def _retry_call(sp, method_name: str, *args, **kwargs):
                 logging.warning(f"Rate limited on {method_name} (429), sleeping {wait}s (Retry-After={header if header is not None else 'not sent, assumed 10'}s, capped at {MAX_RETRY_AFTER_S}s)")
                 time.sleep(wait)
             elif e.http_status in (500, 502, 503, 504):
+                if not retry_transient:
+                    raise
                 wait = 2 ** attempt
                 logging.warning(f"Server error {e.http_status} on {method_name}, retry {attempt + 1}/{MAX_RETRY} in {wait}s")
                 time.sleep(wait)
             else:
                 raise
         except req_exc.Timeout:
+            if not retry_transient:
+                raise
             wait = 5 * (attempt + 1)
             logging.warning(f"Timeout on {method_name}, retry {attempt + 1}/{MAX_RETRY} in {wait}s")
             time.sleep(wait)
@@ -407,7 +414,8 @@ class RealSpotifyClient(SpotifyInterface):
         for i in range(0, len(uris), BATCH_SIZE):
             batch = uris[i:i + BATCH_SIZE]
             try:
-                _retry_call(self._sp, "_post", f"playlists/{plid}/items", payload={"uris": batch})
+                # retry_transient=False: a 5xx or timeout may still have applied the add, so it is not re-sent.
+                _retry_call(self._sp, "_post", f"playlists/{plid}/items", payload={"uris": batch}, retry_transient=False)
                 succeeded.extend(batch)
                 logging.info(f"Added batch of {len(batch)} tracks")
             except (RateLimitAbort, SearchBudgetExhausted) as e:
