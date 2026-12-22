@@ -394,9 +394,46 @@ def test_get_or_create_reuses_a_collaborative_playlist_owned_by_someone_else():
     client._sp.current_user_playlists.return_value = _playlist_list([
         {"id": "collab", "name": "Inbox", "owner": {"id": "them"}, "collaborative": True},
     ])
+    client._sp.current_user.return_value = {"id": "me"}
 
     assert client.get_or_create_playlist("Inbox") == "collab"
-    assert client._sp.current_user.call_count == 0
+    assert client._sp.current_user.call_count == 1
+
+
+def test_get_or_create_prefers_my_own_playlist_over_a_collaborative_one_listed_first():
+    client = _mock_real_client()
+    client._sp.current_user_playlists.return_value = _playlist_list([
+        {"id": "collab", "name": "Inbox", "owner": {"id": "them"}, "collaborative": True},
+        {"id": "mine", "name": "Inbox", "owner": {"id": "me"}, "collaborative": False},
+    ])
+    client._sp.current_user.return_value = {"id": "me"}
+
+    assert client.get_or_create_playlist("Inbox") == "mine"
+    assert client._sp.current_user.call_count == 1
+
+
+def test_get_or_create_prefers_my_own_collaborative_playlist_over_someone_elses_collaborative_one():
+    client = _mock_real_client()
+    client._sp.current_user_playlists.return_value = _playlist_list([
+        {"id": "theirs", "name": "Inbox", "owner": {"id": "them"}, "collaborative": True},
+        {"id": "mine", "name": "Inbox", "owner": {"id": "me"}, "collaborative": True},
+    ])
+    client._sp.current_user.return_value = {"id": "me"}
+
+    assert client.get_or_create_playlist("Inbox") == "mine"
+    assert client._sp.current_user.call_count == 1
+
+
+def test_get_or_create_finds_my_own_playlist_on_a_later_page():
+    client = _mock_real_client()
+    client._sp.current_user_playlists.side_effect = [
+        {"items": [{"id": "collab", "name": "Inbox", "owner": {"id": "them"}, "collaborative": True}], "next": "page2"},
+        {"items": [{"id": "mine", "name": "Inbox", "owner": {"id": "me"}, "collaborative": False}], "next": None},
+    ]
+    client._sp.current_user.return_value = {"id": "me"}
+
+    assert client.get_or_create_playlist("Inbox") == "mine"
+    assert client._sp.current_user.call_count == 1
 
 
 def test_get_or_create_reuses_a_same_named_item_without_owner_data():

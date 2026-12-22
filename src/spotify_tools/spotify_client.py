@@ -526,28 +526,46 @@ class RealSpotifyClient(SpotifyInterface):
         return RemoveResult(removed_count=removed)
 
     def get_or_create_playlist(self, name: str) -> str:
-        # A same-named playlist owned by someone else is not ours to write to, unless it is collaborative.
-        # The current user id is fetched at most once, and only when a name matches.
+        # Preference order: a same-named playlist the current user owns (collaborative or not) wins over
+        # everything, across all pages. Otherwise the first collaborative one owned by someone else, or the
+        # first same-named item with no owner data (accepted as before). A non-collaborative playlist owned by
+        # someone else is never reused. The current user id is fetched at most once, and only once a name matches
+        # an item that has owner data.
         user_id = None
+        owned = None
+        fallback = None
         offset = 0
-        while True:
+        done = False
+        while not done:
             page = _retry_call(self._sp, "current_user_playlists", limit=50, offset=offset)
             items = page.get("items") or []
             for pl in items:
                 if pl.get("name") != name:
                     continue
                 owner_id = (pl.get("owner") or {}).get("id")
-                if owner_id and not pl.get("collaborative"):
-                    if user_id is None:
-                        user_id = _retry_call(self._sp, "current_user")["id"]
-                    if owner_id != user_id:
-                        logging.info(f"Skipping playlist '{name}' ({pl['id']}): owned by another user")
-                        continue
-                logging.info(f"Reusing existing playlist '{name}' ({pl['id']})")
-                return pl["id"]
-            if not page.get("next"):
+                if not owner_id:
+                    if fallback is None:
+                        fallback = pl["id"]
+                    continue
+                if user_id is None:
+                    user_id = _retry_call(self._sp, "current_user")["id"]
+                if owner_id == user_id:
+                    owned = pl["id"]
+                    done = True
+                    break
+                if pl.get("collaborative"):
+                    if fallback is None:
+                        fallback = pl["id"]
+                else:
+                    logging.info(f"Skipping playlist '{name}' ({pl['id']}): owned by another user")
+            if done or not page.get("next"):
                 break
             offset += 50
+
+        chosen = owned or fallback
+        if chosen is not None:
+            logging.info(f"Reusing existing playlist '{name}' ({chosen})")
+            return chosen
 
         if user_id is None:
             user_id = _retry_call(self._sp, "current_user")["id"]
