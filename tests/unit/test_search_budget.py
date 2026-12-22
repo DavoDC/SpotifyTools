@@ -330,9 +330,14 @@ def test_call_cap_env_above_800_is_clamped_with_a_warning(tmp_path, clock, monke
 @pytest.mark.parametrize("raw", ["0", "-1", "lots"])
 def test_call_cap_rejected_env_uses_the_default_400(tmp_path, clock, monkeypatch, raw):
     monkeypatch.setenv("SPOTIFY_CALL_HOURLY_CAP", raw)
-    b = CallBudget(str(tmp_path / "c.json"), now=clock)
-    for _ in range(CALL_HOURLY_CAP):
-        b.record()
+    ledger = tmp_path / "c.json"
+    b = CallBudget(str(ledger), now=clock)
+    # 399 attempts written in one go (400 locked saves took ~15s per case). The 400th slot is a real
+    # reserve() call, so the default ceiling is still exercised at its boundary.
+    ledger.write_text(json.dumps({"timestamps": [clock.t] * (CALL_HOURLY_CAP - 1), "folded": []}),
+                      encoding="utf-8")
+    assert b.allowed()
+    assert b.reserve()
     assert not b.allowed()
 
 
