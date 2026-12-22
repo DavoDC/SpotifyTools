@@ -1,5 +1,7 @@
 """Tests for src/reconciler.py - deterministic playlist reconciliation."""
 
+from datetime import datetime, timedelta
+
 from spotify_tools.reconciler import reconcile, ReconciliationPlan, MAX_SEARCH_ATTEMPTS
 
 
@@ -12,7 +14,8 @@ def _track(artist="Artist", title="Song", album="Album"):
     return {"primary_artist": artist, "title": title, "album": album}
 
 
-def _history_entry(state="added", uri="spotify:track:abc", attempts=1, confidence="exact"):
+def _history_entry(state="added", uri="spotify:track:abc", attempts=1, confidence="exact",
+                   last_updated="2026-01-01T00:00:00"):
     return {
         "state": state,
         "display": "Artist - Song",
@@ -21,7 +24,7 @@ def _history_entry(state="added", uri="spotify:track:abc", attempts=1, confidenc
         "match_confidence": confidence,
         "search_attempts": attempts,
         "first_seen": "2026-01-01T00:00:00",
-        "last_updated": "2026-01-01T00:00:00",
+        "last_updated": last_updated,
         "source_file": None,
     }
 
@@ -123,6 +126,72 @@ def test_unmatched_track_exhausted_after_max_attempts():
 
     assert plan.skipped_exhausted == 1
     assert len(plan.to_search) == 0
+
+
+def _ago(days: float) -> str:
+    """Naive local ISO timestamp, the format history_store writes."""
+    return (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+
+
+def test_unmatched_retry_backs_off_until_attempts_days_have_passed():
+    """attempts=2 means wait 2 days: a miss updated 1 day ago is not searched again yet."""
+    tracks = [_track("Unknown", "Ghost")]
+    history = _history({
+        "Unknown|Ghost": _history_entry(state="unmatched", uri=None, attempts=2, last_updated=_ago(1))
+    })
+
+    plan = reconcile(tracks, history, set(), _key)
+
+    assert len(plan.to_search) == 0
+    assert plan.skipped_backoff == 1
+    assert plan.skipped_exhausted == 0
+
+
+def test_unmatched_retry_searched_once_backoff_has_elapsed():
+    tracks = [_track("Unknown", "Ghost")]
+    history = _history({
+        "Unknown|Ghost": _history_entry(state="unmatched", uri=None, attempts=2, last_updated=_ago(3))
+    })
+
+    plan = reconcile(tracks, history, set(), _key)
+
+    assert len(plan.to_search) == 1
+    assert plan.skipped_backoff == 0
+
+
+def test_unmatched_zero_attempts_retried_now_even_if_just_updated():
+    """attempts=0 is the history reset path: retry immediately, no backoff."""
+    tracks = [_track("Unknown", "Ghost")]
+    history = _history({
+        "Unknown|Ghost": _history_entry(state="unmatched", uri=None, attempts=0, last_updated=_ago(0))
+    })
+
+    plan = reconcile(tracks, history, set(), _key)
+
+    assert len(plan.to_search) == 1
+    assert plan.skipped_backoff == 0
+
+
+def test_unmatched_garbage_timestamp_retried_now():
+    tracks = [_track("Unknown", "Ghost")]
+    history = _history({
+        "Unknown|Ghost": _history_entry(state="unmatched", uri=None, attempts=3, last_updated="not-a-date")
+    })
+
+    plan = reconcile(tracks, history, set(), _key)
+
+    assert len(plan.to_search) == 1
+    assert plan.skipped_backoff == 0
+
+
+def test_unmatched_missing_timestamp_retried_now():
+    tracks = [_track("Unknown", "Ghost")]
+    entry = _history_entry(state="unmatched", uri=None, attempts=3)
+    del entry["last_updated"]
+    plan = reconcile(tracks, _history({"Unknown|Ghost": entry}), set(), _key)
+
+    assert len(plan.to_search) == 1
+    assert plan.skipped_backoff == 0
 
 
 def test_exhausted_state_is_skipped():

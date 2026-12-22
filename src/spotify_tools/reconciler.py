@@ -9,8 +9,23 @@ what SHOULD happen. The caller (main.py) executes the plan.
 
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 
 MAX_SEARCH_ATTEMPTS = 5
+
+
+def _backoff_elapsed(entry: dict, attempts: int, now: datetime) -> bool:
+    """True when an unmatched retry may run: `attempts` days since last_updated (naive local ISO).
+
+    attempts 0 retries now. A missing or unparsable timestamp retries now (never silently stuck).
+    """
+    if attempts <= 0:
+        return True
+    try:
+        updated = datetime.fromisoformat(entry["last_updated"])
+        return now - updated >= timedelta(days=attempts)
+    except (KeyError, TypeError, ValueError):
+        return True
 
 
 @dataclass
@@ -23,6 +38,7 @@ class ReconciliationPlan:
     skipped_synced: int = 0                                  # already in sync
     skipped_custom: int = 0                                  # user-excluded
     skipped_exhausted: int = 0                               # gave up after MAX_SEARCH_ATTEMPTS
+    skipped_backoff: int = 0                                 # unmatched, retry not yet due (attempts days)
 
     @property
     def has_work(self) -> bool:
@@ -47,6 +63,7 @@ def reconcile(library_tracks: list[dict],
     plan = ReconciliationPlan()
     retries: list[dict] = []
     tracks_data = history.get("tracks", {})
+    now = datetime.now()
 
     # Track which history URIs are accounted for by library tracks
     desired_uris = set()
@@ -100,6 +117,10 @@ def reconcile(library_tracks: list[dict],
                 # Mark as exhausted - will be updated by caller
                 plan.skipped_exhausted += 1
                 continue
+            if not _backoff_elapsed(entry, attempts, now):
+                # Not due yet: not queued, not counted as exhausted
+                plan.skipped_backoff += 1
+                continue
             # Retry search, but after every never-searched track (appended below): a search-capped run
             # must not spend its budget re-asking for known misses while new tracks wait.
             if key not in queued_keys:
@@ -128,7 +149,7 @@ def reconcile(library_tracks: list[dict],
         f"Reconciliation plan: search={len(plan.to_search)} add={len(plan.to_add)} "
         f"remove={len(plan.to_remove)} recover={len(plan.to_recover)} "
         f"synced={plan.skipped_synced} custom={plan.skipped_custom} "
-        f"exhausted={plan.skipped_exhausted}"
+        f"exhausted={plan.skipped_exhausted} backoff={plan.skipped_backoff}"
     )
 
     return plan
