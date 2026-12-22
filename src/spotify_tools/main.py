@@ -9,6 +9,7 @@ Orchestrates the 4-stage playlist sync pipeline:
 
 import logging
 import os
+import random
 import sys
 import time
 from datetime import datetime
@@ -40,6 +41,8 @@ FLUSH_INTERVAL = 100
 STATUS_PROGRESS_INTERVAL = 10
 
 SEARCH_DELAY_S = 2.0
+SEARCH_JITTER_MAX = 0.30  # a search pause runs up to 30 percent longer than SEARCH_DELAY_S, never shorter
+_JITTER_RNG = random.Random()
 MAX_SEARCHES_PER_RUN = 300  # env SPOTIFY_MAX_SEARCHES overrides; 0 = unlimited
 POST_BULK_DELAY_S = 15
 BUDGET_NOTE = "Search budget used up, resuming later"  # run summary note when the rolling search budget stops the stage
@@ -304,6 +307,18 @@ def _eta(start_time: datetime, done: int, total: int) -> str:
     return f"~{m}m {s}s" if m else f"~{s}s"
 
 
+def search_pause(base: float, rng=None) -> float:
+    """Seconds to sleep after one Spotify search: base plus up to SEARCH_JITTER_MAX of base.
+
+    Only ever lengthens: never below base. A base of 0 stays 0 (simulate and tests).
+    rng needs a uniform(a, b) method; None uses the module random source.
+    """
+    if base <= 0:
+        return 0
+    source = rng if rng is not None else _JITTER_RNG
+    return base * (1 + source.uniform(0, SEARCH_JITTER_MAX))
+
+
 def run_pipeline(client: SpotifyInterface,
                  config: dict,
                  history_store: HistoryStore,
@@ -541,7 +556,7 @@ def _run_pipeline(client: SpotifyInterface,
                 if i % STATUS_PROGRESS_INTERVAL == 0:
                     status.progress(i, n)
                 if search_delay > 0:
-                    time.sleep(search_delay)
+                    time.sleep(search_pause(search_delay))
                 continue
 
             versioned = bool(t.get("versioned"))
@@ -623,7 +638,7 @@ def _run_pipeline(client: SpotifyInterface,
                 status.progress(i, n)
 
             if search_delay > 0:
-                time.sleep(search_delay)
+                time.sleep(search_pause(search_delay))
 
             # Periodic history save
             if i % SAVE_INTERVAL == 0 and history_dirty:
