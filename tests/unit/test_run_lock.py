@@ -67,6 +67,27 @@ def test_a_lock_older_than_six_hours_is_taken_over_even_if_its_pid_is_alive(tmp_
     assert run_lock.acquire(str(path)) is True
 
 
+def test_stale_takeover_never_removes_a_live_lock_that_appears_mid_takeover(tmp_path, monkeypatch):
+    # Run A reads a dead holder's lock. Before A removes it, run B takes over and holds a live lock.
+    path = tmp_path / "run.lock"
+    _write_lock(path, _dead_pid())
+    real_holder = run_lock._holder
+    b_epoch = time.time() - 10
+    raced = []
+
+    def racing_holder(p):
+        holder = real_holder(p)
+        if p == str(path) and not raced:
+            raced.append(True)
+            _write_lock(path, os.getpid(), epoch=b_epoch)  # B's live lock lands after A's read
+        return holder
+
+    monkeypatch.setattr(run_lock, "_holder", racing_holder)
+    assert run_lock.acquire(str(path)) is False
+    assert _read_lock(path) == {"pid": os.getpid(), "epoch": b_epoch}  # B's live lock survives
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["run.lock"]  # no takeover leftovers
+
+
 @pytest.mark.parametrize("content", ["", "not json", "[1, 2]", '{"pid": "x", "epoch": 1}'])
 def test_an_unreadable_lock_is_taken_over(tmp_path, content):
     path = tmp_path / "run.lock"

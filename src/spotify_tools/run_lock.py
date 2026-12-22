@@ -15,6 +15,7 @@ import logging
 import os
 import sys
 import time
+import uuid
 
 STALE_AFTER_S = 6 * 3600
 _STILL_ACTIVE = 259                      # GetExitCodeProcess value for a running process
@@ -97,6 +98,34 @@ def _remove_quietly(path: str) -> None:
         pass
 
 
+def _claim_stale(path: str) -> str:
+    """Move the stale lock aside under a unique name, so only one run can own it.
+
+    Returns "taken" (the stale file is ours to delete, so create the lock next), "retry"
+    (another run moved or removed it first) or "busy" (it went live, so it was put back).
+    The lock is never deleted unless it is still stale after the rename.
+    """
+    claimed = f"{path}.takeover-{os.getpid()}-{uuid.uuid4().hex}"
+    try:
+        os.rename(path, claimed)
+    except OSError:
+        return "retry"
+    if _may_take_over(claimed):
+        _remove_quietly(claimed)
+        return "taken"
+    # A live run's lock landed between our read and our rename: put it back, never delete it.
+    try:
+        os.link(claimed, path)  # fails if another run has created the lock since
+    except OSError:
+        try:
+            os.rename(claimed, path)
+        except OSError as e:
+            logging.warning(f"Could not restore live run lock {path} ({e}); kept as {claimed}")
+            return "busy"
+    _remove_quietly(claimed)
+    return "busy"
+
+
 def acquire(path: str) -> bool:
     """Take the run lock. True when we hold it, False when a live run does (or the lock cannot be written)."""
     try:
@@ -108,8 +137,12 @@ def acquire(path: str) -> bool:
                 if not _may_take_over(path):
                     logging.warning(f"Run lock {path} is held by a live run")
                     return False
-                logging.info(f"Taking over stale run lock {path}")
-                _remove_quietly(path)
+                outcome = _claim_stale(path)
+                if outcome == "busy":
+                    logging.warning(f"Run lock {path} went live during takeover; held by a live run")
+                    return False
+                if outcome == "taken":
+                    logging.info(f"Taking over stale run lock {path}")
                 continue
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump({"pid": os.getpid(), "epoch": time.time()}, fh)
