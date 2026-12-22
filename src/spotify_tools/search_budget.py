@@ -41,8 +41,9 @@ after LOCK_TIMEOUT_S, and every fallback errs towards counting more, not less:
 
 A caller takes its slot with reserve() before it sends: the check and the record happen
 under one ledger lock, so two processes cannot both take the last slot. If the lock cannot
-be taken, the reservation still goes ahead by the two fallbacks above (unlocked check,
-pending file); only then can processes overshoot a cap.
+be taken, SearchBudget.reserve() returns False: nothing is recorded, nothing is sent, and one
+warning names the lock. The caller treats that as budget exhausted. CallBudget.reserve() keeps
+the fallbacks above (unlocked check, pending file), so only the call ledger can overshoot its cap.
 """
 import contextlib
 import glob
@@ -211,6 +212,7 @@ class _RollingLedger:
 
     KEEP_S = DAY_S               # record() drops entries older than this
     LABEL = "budget ledger"      # names the ledger in the save-failure warning
+    REFUSE_WITHOUT_LOCK = False  # True: reserve() refuses when the ledger lock cannot be taken
 
     def __init__(self, path: str, now=time.time):
         self._path = path
@@ -304,10 +306,14 @@ class _RollingLedger:
         """Take a slot for one attempt about to be sent: check and record under one ledger lock.
 
         False means over budget: nothing is recorded and nothing may be sent.
-        Without the lock the check reads unlocked and the attempt is saved beside the ledger, so it
-        still counts for everyone, but two processes can then both take the last slot.
+        Without the lock, a class with REFUSE_WITHOUT_LOCK refuses; any other reads unlocked and saves
+        the attempt beside the ledger, so it still counts for everyone, but two processes can then
+        both take the last slot.
         """
         with _file_lock(self._path) as held:
+            if not held and self.REFUSE_WITHOUT_LOCK:
+                logging.warning(f"Could not lock {self.LABEL} {self._path}; refusing the attempt (no slot taken)")
+                return False
             now = self._now()
             try:
                 entries = self._read() + self._unsaved
@@ -366,6 +372,7 @@ class SearchBudget(_RollingLedger):
     """
 
     LABEL = "search budget ledger"
+    REFUSE_WITHOUT_LOCK = True
 
     def __init__(self, path: str, now=time.time, cap_state_path: str | None = None):
         super().__init__(path, now)

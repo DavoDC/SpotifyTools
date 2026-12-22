@@ -230,7 +230,7 @@ def test_two_reservations_at_once_get_one_slot_between_them(tmp_path, monkeypatc
     assert _stamps(path) == [NOW]
 
 
-def test_a_reservation_without_the_lock_goes_ahead_and_is_kept_beside_the_ledger(tmp_path, monkeypatch, caplog):
+def test_a_search_reservation_without_the_lock_is_refused_and_recorded_nowhere(tmp_path, monkeypatch, caplog):
     path = str(tmp_path / "s.json")
     monkeypatch.setenv("SPOTIFY_HOURLY_CAP", "2")
     monkeypatch.setattr(sb, "LOCK_TIMEOUT_S", 0.05)
@@ -238,10 +238,13 @@ def test_a_reservation_without_the_lock_goes_ahead_and_is_kept_beside_the_ledger
     a.record()
     with sb._file_lock(path) as held, caplog.at_level(logging.WARNING):
         assert held
-        assert a.reserve()
-        assert _stamps(path) == [NOW]  # the shared ledger is never written without the lock
-        assert not b.reserve()         # the spilled reservation counts for everyone
-    assert "search budget" in caplog.text.lower()
+        assert a.reserve() is False    # no slot without the ledger lock: the caller treats it as exhausted
+        assert _stamps(path) == [NOW]  # nothing recorded, not even beside the ledger
+    assert [n for n in os.listdir(tmp_path) if n.endswith(".pending")] == []
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "search budget ledger" in warnings[0].getMessage().lower()
+    assert b.allowed()                 # the refused attempt was never counted by anyone
 
 
 def test_a_reservation_whose_ledger_save_fails_is_spilled_before_the_lock_is_freed(tmp_path, monkeypatch):
