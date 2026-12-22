@@ -794,7 +794,7 @@ def _run_pipeline(client: SpotifyInterface,
     }
     if budget_note:
         result["note"] = budget_note
-    if run_error is None and not dry_run and searches_done > 0 and error_count == searches_done:
+    if run_error is None and not dry_run and searches_done >= 2 and error_count == searches_done:  # one bad track is not an outage
         run_error = f"every search failed ({error_count} of {searches_done})"
     if run_error is not None:
         result["error"] = run_error  # a failed run: _exit_code turns this into exit 1

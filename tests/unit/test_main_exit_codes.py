@@ -127,13 +127,13 @@ def test_rate_limit_abort_with_empty_message_exits_nonzero(monkeypatch, tmp_path
     assert read_status(str(status))["state"] == "error"
 
 
-def _run_real_path_on_simulator(monkeypatch, tmp_path, *argv):
+def _run_real_path_on_simulator(monkeypatch, tmp_path, *argv, library=GOLDEN_LIBRARY):
     """A real (non-simulated) run whose Spotify client is the offline simulator, so no network is used."""
     fixture = os.path.join(REPO_ROOT, "tests", "fixtures", "golden_spotify_responses.json")
     monkeypatch.setattr(spotify_client, "RealSpotifyClient",
                         lambda cfg: SimulatedSpotifyClient(fixture_path=fixture))
     monkeypatch.setattr(main_mod, "_pause", lambda prompt: None)
-    return _run_main(monkeypatch, tmp_path, *argv)
+    return _run_main(monkeypatch, tmp_path, *argv, library=library)
 
 
 def test_every_search_failing_exits_nonzero_and_writes_error_status(monkeypatch, tmp_path):
@@ -143,6 +143,21 @@ def test_every_search_failing_exits_nonzero_and_writes_error_status(monkeypatch,
     status = tmp_path / "status.json"
     assert _run_real_path_on_simulator(monkeypatch, tmp_path, "--status-file", str(status)) == 1
     assert read_status(str(status))["state"] == "error"
+
+
+def test_the_only_searched_track_failing_exits_zero(monkeypatch, tmp_path):
+    """One track that always errors must not fail every later run."""
+    def raises(self, track):
+        raise RuntimeError("search 500")
+    monkeypatch.setattr(SimulatedSpotifyClient, "search_track", raises)
+    library = tmp_path / "lib"
+    library.mkdir()
+    (library / "a.xml").write_text(
+        "<Track><Title>One</Title><Artists>Band</Artists><Album>A</Album><Year>2024</Year></Track>", encoding="utf-8")
+    status = tmp_path / "status.json"
+    assert _run_real_path_on_simulator(monkeypatch, tmp_path, "--status-file", str(status),
+                                       library=str(library)) == 0
+    assert read_status(str(status))["state"] == "done"
 
 
 def test_some_searches_failing_exits_zero(monkeypatch, tmp_path):
