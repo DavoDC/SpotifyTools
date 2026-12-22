@@ -76,7 +76,7 @@ class HistoryStore:
 
     def create_backup(self):
         """Copy current history to .bak before a run. Call once at start."""
-        if os.path.exists(self.path):
+        if os.path.exists(self.path) and self._try_load(self.path) is not None:
             shutil.copy2(self.path, self._backup_path)
             logging.info(f"History backup created: {self._backup_path}")
 

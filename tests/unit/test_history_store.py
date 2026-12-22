@@ -211,6 +211,31 @@ def test_create_backup_noop_when_no_file():
     assert not os.path.exists(path + ".bak")
 
 
+def test_create_backup_keeps_good_backup_when_primary_corrupt(tmp_path):
+    path = str(tmp_path / "history.json")
+    backup_path = path + ".bak"
+    good = json.dumps(_v2_history())
+    with open(backup_path, "w", encoding="utf-8") as f:
+        f.write(good)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("{invalid json!!!")
+
+    HistoryStore(path).create_backup()
+
+    with open(backup_path, "r", encoding="utf-8") as f:
+        assert f.read() == good
+
+
+def test_create_backup_skips_corrupt_primary_without_backup(tmp_path):
+    path = str(tmp_path / "history.json")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("broken")
+
+    HistoryStore(path).create_backup()
+
+    assert not os.path.exists(path + ".bak")
+
+
 # ── set_track ────────────────────────────────────────────────────────────────
 
 def test_set_track_creates_new_entry():
